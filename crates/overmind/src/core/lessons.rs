@@ -355,7 +355,7 @@ pub fn load() -> Result<Store> {
 }
 
 pub fn load_from(p: &Path) -> Result<Store> {
-    match std::fs::read_to_string(p) {
+    match crate::core::state::read_text(p) {
         Ok(t) => {
             let s: Store = serde_json::from_str(&t)
                 .map_err(|e| Error::Other(format!("{}: not a lessons file: {e}", p.display())))?;
@@ -379,10 +379,7 @@ fn save_to(p: &Path, s: &Store) -> Result<()> {
     }
     let mut s = s.clone();
     s.version = 1;
-    let tmp = p.with_extension(format!("json.tmp.{}", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_string_pretty(&s)? + "\n")?;
-    std::fs::rename(&tmp, p)?;
-    Ok(())
+    crate::core::state::write_text(p, &(serde_json::to_string_pretty(&s)? + "\n"))
 }
 
 /// Read, change and write the store under its lock (writers are short CLI runs, the

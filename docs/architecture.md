@@ -1345,6 +1345,16 @@ brought back by hand for `restore.keepClosedDays` (default 7; `0` = off), the ne
   (`new-window -d`) there running the resume line. Same launcher, flags, name-clash handling,
   dry run, file lock and exit codes (2 ambiguous, 3 no match).
 
+## State
+
+Per-host durable state lives in one SQLite database, `<state dir>/overmind.db` (`core::state` on
+the CLI, `web/lib/state-db.mjs` on the web server; `rusqlite` bundled and the built-in
+`node:sqlite`). Each former state file is a doc of records keyed by its path in the state dir
+(`web/lib/state-items.json` lists them for both runtimes); its JSON file stays as a mirror the
+writer rewrites in the same transaction, so older versions keep working and their writes are
+imported on the next read. The file formats above are unchanged — they are the mirrors' contract.
+Inventory, schema, migration, rollback and the mixed-version protocol: [state.md](state.md).
+
 ## Extension points
 
 - **Another web UI.** The HTTP API is the contract; point `web.ui` (or `OVERMIND_WEB_UI`) at a

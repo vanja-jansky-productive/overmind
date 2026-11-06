@@ -161,20 +161,16 @@ pub fn state_path() -> PathBuf {
 impl State {
     /// Load from `path`; a missing or corrupt file is an empty state.
     pub fn load_from(path: &std::path::Path) -> Self {
-        std::fs::read_to_string(path)
+        crate::core::state::read_text(path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default()
     }
 
-    /// Atomic write (temp file + rename).
+    /// Atomic write (temp file + rename), or the state db (core/state.rs).
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
-        std::fs::rename(&tmp, path)
+        crate::core::state::write_text(path, &serde_json::to_string_pretty(self)?)
+            .map_err(std::io::Error::other)
     }
 
     fn group(&self, id: &str) -> Option<&Group> {

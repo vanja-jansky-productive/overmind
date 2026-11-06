@@ -523,7 +523,7 @@ fn owners_path() -> std::path::PathBuf {
 /// match is then recorded only where no sibling could have made it too (`owners_after`) — and
 /// is said once on stderr, then replaced by the next write.
 fn read_owners(path: &std::path::Path) -> (HashMap<String, harness::Owners>, bool) {
-    let text = match std::fs::read_to_string(path) {
+    let text = match crate::core::state::read_text(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (HashMap::new(), false),
         Err(e) => return (HashMap::new(), warn_owners(path, &e.to_string())),
@@ -549,7 +549,7 @@ fn warn_owners(path: &std::path::Path, why: &str) -> bool {
 /// `0600` writer the briefs use.
 fn write_owners(path: &std::path::Path, owners: &HashMap<String, harness::Owners>) {
     if let Ok(text) = serde_json::to_string(owners) {
-        let _ = crate::core::brief::write_private(path, &text);
+        let _ = crate::core::state::write_text(path, &text);
     }
 }
 

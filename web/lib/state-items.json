@@ -1,0 +1,20 @@
+{
+  "comment": "State files kept in overmind.db (docs/state.md). Paths are relative to the state dir; '*' matches one file name without '/'. `map`: the whole object is keyed by id, one record per key. Shared by the CLI (core/state.rs includes it) and the web server (lib/state-db.mjs).",
+  "items": [
+    "snapshot.json",
+    "lessons.json",
+    "done.json",
+    "groups.json",
+    "repos.json",
+    "schedule.json",
+    "prs-seen.json",
+    "harness-owners.json",
+    "prompt-queue.json",
+    "inbox.json",
+    "slack-links.json",
+    "jobs/*.json",
+    "pr-notes/*.json",
+    "reviews/*.json"
+  ],
+  "map": ["prompt-queue.json", "prs-seen.json"]
+}

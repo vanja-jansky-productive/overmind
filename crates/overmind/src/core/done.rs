@@ -72,21 +72,14 @@ pub fn state_path() -> PathBuf {
 }
 
 pub fn load() -> State {
-    std::fs::read_to_string(state_path())
+    crate::core::state::read_text(&state_path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
 pub fn save(st: &State) -> Result<()> {
-    let p = state_path();
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(st)?)?;
-    std::fs::rename(&tmp, &p)?;
-    Ok(())
+    crate::core::state::write_text(&state_path(), &serde_json::to_string_pretty(st)?)
 }
 
 /// The tmux pane of the agent session a command runs for. `$TMUX_PANE` does not do for Codex:

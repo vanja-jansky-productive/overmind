@@ -119,7 +119,7 @@ pub fn path() -> PathBuf {
 }
 
 pub fn load() -> File {
-    std::fs::read_to_string(path())
+    crate::core::state::read_text(&path())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
@@ -127,9 +127,6 @@ pub fn load() -> File {
 
 fn save(f: &File) -> Result<()> {
     let path = path();
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
     let mut f = f.clone();
     f.version = 1;
     // Keep every pending entry and the newest finished ones.
@@ -146,10 +143,7 @@ fn save(f: &File) -> Result<()> {
         }
         true
     });
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&f)? + "\n")?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    crate::core::state::write_text(&path, &(serde_json::to_string_pretty(&f)? + "\n"))
 }
 
 /// Load, change, save — short, so an `add` and a tick that overlap lose nothing.

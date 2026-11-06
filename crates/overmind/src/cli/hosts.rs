@@ -475,6 +475,7 @@ pub fn doctor(only: Option<&str>) -> Result<()> {
     );
     let me = gather_probe();
     failures += report_probe(&me, None);
+    info(&crate::core::state::doctor_line());
 
     let targets: Vec<Target> = match only {
         Some(h) => vec![hosts::resolve(cfg, Some(h), false, hosts::Scope::SelfHost)?],

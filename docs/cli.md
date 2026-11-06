@@ -898,8 +898,25 @@ the design, ranking and file formats are in [lessons.md](lessons.md).
 
 `--json` of `list`, `show`, `learn` is the lesson record (schema-1 field names, snake_case, plus
 `origin` and `adopted_from`). State: `${XDG_STATE_HOME:-~/.local/state}/overmind/lessons.json`
-(`OVERMIND_LESSONS_FILE`). Config `lessons` (optional): `handle` (id prefix, default `$USER-<self name>`),
+(`OVERMIND_LESSONS_FILE`) — in the [state database](#state), with that file as its mirror. Config `lessons` (optional): `handle` (id prefix, default `$USER-<self name>`),
 `persona` (default `claude`), `mineModel`, `mine` (`false`: the `SessionEnd` hook does not mine).
+
+## State
+
+The durable state files (snapshot, lessons, done marks, groups, bots, schedule, the web server's
+prompt queue, inbox, Slack links, review notes, …) live in one SQLite database per host,
+`${XDG_STATE_HOME:-~/.local/state}/overmind/overmind.db`; each keeps its JSON file as an
+always-current mirror for older versions. Design, inventory and rollback: [state.md](state.md).
+
+| command | does |
+| --- | --- |
+| `overmind state status [--json]` | the database, its docs with record counts, last writer and whether each JSON mirror is in sync; writes by an older overmind it imported; backups. Imports a mirror an older version changed |
+| `overmind state migrate [--dry-run] [--json]` | import the JSON files: a verified backup (`backup/pre-sqlite-<UTC time>/`, with `MANIFEST.json`; stale `*.tmp` leftovers moved there), one transaction, every doc read back and compared, else rolled back. Also runs on its own on first use. A no-op once imported; exit 1 when verification fails. `--dry-run`: the same in memory, nothing written |
+| `overmind state export-json [--to DIR]` | write the database back in the old JSON layout: over the mirrors, or into an empty `DIR` |
+
+`--json` of `migrate`: `{ db, stateDir, dryRun, already, backupDir, items: [{ path, bytes, sha256, shape, records, status }], staleTmp, verified, error }`.
+`overmind doctor` prints a one-line state db summary. `state` commands act on this host unless
+`-H` names another.
 
 ## Web
 
@@ -996,6 +1013,7 @@ overmind mcp --http [--bind 127.0.0.1] [--port 7778] --token-file ~/.config/over
 | `OVERMIND_HARNESS_OWNERS` | which process runs which Codex / pi thread, as `list` last saw it (default `${XDG_STATE_HOME:-~/.local/state}/overmind/harness-owners.json`; see docs/architecture.md → Other harnesses) |
 | `OVERMIND_BOOT_ID` | override this boot's id (tests; a different value simulates a reboot) |
 | `OVERMIND_GROUPS_STATE` | `overmind group` state file (default `${XDG_STATE_HOME:-~/.local/state}/overmind/groups.json`) |
+| `OVERMIND_STATE_DB` | the [state database](#state) (default `${XDG_STATE_HOME:-~/.local/state}/overmind/overmind.db`); `off`: the JSON files only. An item whose own variable above points outside the state dir stays a plain file |
 | `OVERMIND_FIXTURE=<sessions.json>` | read a canned overmind from a file instead of the live registry (demo/tests; backends are inert) |
 | `NO_COLOR=1` | no colors |
 | `OVERMIND_NO_TTY=1` | never prompt on the terminal: confirmations fail as if there were none (set by `overmind mcp`) |

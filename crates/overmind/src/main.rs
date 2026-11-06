@@ -6,8 +6,8 @@ use colored::Colorize;
 use overmind::cli::{
     brief as brief_cmd, codex as codex_cmd, commands, config_cmd, group, hosts as host_cmds, init,
     jobs as jobs_cmd, lessons as lessons_cmd, mcp, prs as prs_cmd, repos as repos_cmd, restore,
-    schedule as schedule_cmd, skill, slack as slack_cmd, stack as stack_cmds, tasks as tasks_cmd,
-    tmux as tmux_cmds, usage as usage_cmd, web,
+    schedule as schedule_cmd, skill, slack as slack_cmd, stack as stack_cmds, state as state_cmd,
+    tasks as tasks_cmd, tmux as tmux_cmds, usage as usage_cmd, web,
 };
 use overmind::core::config;
 use overmind::core::discovery::Backend;
@@ -610,6 +610,12 @@ enum Commands {
     Lesson {
         #[command(subcommand)]
         cmd: Option<lessons_cmd::LessonCmd>,
+    },
+
+    /// The state database (docs/state.md): `status`, `migrate [--dry-run]`, `export-json`
+    State {
+        #[command(subcommand)]
+        cmd: state_cmd::StateCmd,
     },
 
     /// The web UI: serve it, or install it as a login service
@@ -1486,7 +1492,8 @@ set one with: overmind config set hosts.{h}.ssh <alias>"
 
     // A lesson command acts on this host's store — the one the hook injected from — unless
     // `-H` names another: `OVERMIND_HOST` in a session's environment does not move it.
-    let lesson_here = matches!(command, Commands::Lesson { .. }) && cli.host.is_none();
+    let lesson_here =
+        matches!(command, Commands::Lesson { .. } | Commands::State { .. }) && cli.host.is_none();
     if let Placement::Dispatch(scope) = placement(&command)
         && !lesson_here
     {
@@ -2104,6 +2111,7 @@ set one with: overmind config set hosts.{h}.ssh <alias>"
                 json: false,
             }))?
         }
+        Commands::State { cmd } => return state_cmd::run(cmd),
         Commands::Web { action } => match action {
             WebCmd::Serve { port, bind, dir } => web::serve(web::ServeOpts { port, bind, dir })?,
             WebCmd::Build { dir, install } => web::build(web::BuildOpts { dir, install })?,

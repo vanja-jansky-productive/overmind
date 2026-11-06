@@ -830,7 +830,7 @@ pub fn load_state(job: &str) -> JobState {
 }
 
 pub fn load_state_at(path: &Path) -> JobState {
-    std::fs::read_to_string(path)
+    crate::core::state::read_text(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
@@ -838,17 +838,11 @@ pub fn load_state_at(path: &Path) -> JobState {
 
 pub fn save_state(job: &str, st: &JobState) -> Result<()> {
     let path = state_path(job);
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
     let mut st = st.clone();
     st.version = 1;
     let drop = st.runs.len().saturating_sub(KEEP_RUNS);
     st.runs.drain(..drop);
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&st)? + "\n")?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    crate::core::state::write_text(&path, &(serde_json::to_string_pretty(&st)? + "\n"))
 }
 
 /// Note a session a job run spawned (the run's first, or one a job session spawned).

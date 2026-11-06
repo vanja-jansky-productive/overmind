@@ -18,6 +18,7 @@ pub mod schedule;
 pub mod skill;
 pub mod slack;
 pub mod stack;
+pub mod state;
 pub mod tasks;
 pub mod tmux;
 pub mod usage;

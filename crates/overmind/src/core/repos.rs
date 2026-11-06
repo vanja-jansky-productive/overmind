@@ -581,20 +581,14 @@ pub fn state_path() -> PathBuf {
 }
 
 pub fn load_state(path: &Path) -> State {
-    std::fs::read_to_string(path)
+    crate::core::state::read_text(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
 
 pub fn save_state(path: &Path, st: &State) -> Result<()> {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(st)? + "\n")?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    crate::core::state::write_text(path, &(serde_json::to_string_pretty(st)? + "\n"))
 }
 
 /// Fold one run's results into the state. Returns the results worth a notification: newly

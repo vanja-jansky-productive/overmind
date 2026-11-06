@@ -925,7 +925,7 @@ pub fn seen_path() -> PathBuf {
 
 /// [`seen_key`] → when it was marked seen (ms).
 pub fn load_seen(path: &Path) -> HashMap<String, i64> {
-    std::fs::read_to_string(path)
+    crate::core::state::read_text(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
@@ -936,13 +936,7 @@ pub fn mark_seen(path: &Path, key: &str, now_ms: i64) -> Result<()> {
     let mut seen = load_seen(path);
     seen.retain(|_, t| now_ms - *t < SEEN_KEEP_MS);
     seen.insert(key.to_string(), now_ms);
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_string_pretty(&seen)? + "\n")?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    crate::core::state::write_text(path, &(serde_json::to_string_pretty(&seen)? + "\n"))
 }
 
 /// The owner of `r` (its own, or from the cache).

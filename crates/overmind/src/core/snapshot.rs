@@ -380,7 +380,7 @@ pub fn path() -> PathBuf {
 
 /// The snapshot at `path`; a missing file is an empty one, an unparsable one an error.
 pub fn load_from(path: &Path) -> Result<Snapshot> {
-    match std::fs::read_to_string(path) {
+    match crate::core::state::read_text(path) {
         Ok(t) => serde_json::from_str(&t)
             .map_err(|e| Error::Other(format!("{} is not a valid snapshot: {e}", path.display()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Snapshot::default()),
@@ -388,9 +388,9 @@ pub fn load_from(path: &Path) -> Result<Snapshot> {
     }
 }
 
-/// Atomic, `0600` in a `0700` dir (the briefs' writer).
+/// Atomic, `0600` in a `0700` dir; in the state db when it holds the snapshot (core/state.rs).
 pub fn save_to(path: &Path, snap: &Snapshot) -> Result<()> {
-    crate::core::brief::write_private(path, &serde_json::to_string_pretty(snap)?)
+    crate::core::state::write_text(path, &serde_json::to_string_pretty(snap)?)
 }
 
 /// An exclusive lock on `<path>.lock` for one read-modify-write. `record` runs on every

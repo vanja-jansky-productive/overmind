@@ -39,7 +39,9 @@ Overmind adds two fields of its own: `origin` (`manual`, `mined`, `imported`) an
 - `mined`: session id → transcript bytes already mined, so a resumed session is mined only for
   what it added.
 
-Writes take a file lock and replace the file atomically. One store per host: `lesson` commands
+Since [state.md](state.md) the store lives in the state database and this file is its mirror (an
+older overmind keeps reading and writing it; the next read imports what it wrote). Writes take a
+file lock and commit to the database, then replace the file atomically. One store per host: `lesson` commands
 act on this host's store even when `OVERMIND_HOST` is set (the hook injected from it); `-H <host>`
 reaches another host's.
 
@@ -120,8 +122,9 @@ retirements, mining once per session at close from a byte offset, confirm → oc
 
 Different:
 
-- **Store**: one JSON file per host, not SQLite — the rest of overmind's state is JSON files and
-  the CLI has no database dependency. Fine for hundreds of lessons.
+- **Store**: overmind's per-host SQLite state database ([state.md](state.md)): one record per
+  lesson, proposal, rejection, adoption and mined session, with `lessons.json` kept as its
+  mirror for older versions. `OVERMIND_LESSONS_FILE` keeps it a plain file.
 - **Tier 0 is capped** by the same 5-lesson budget (Lapidary: 80 lines); tier 2 is "search only"
   (Lapidary's export README: "kept out").
 - **Selection by relevance**: Lapidary injects tier 0 and leaves tier 1 as a catalogue the agent
