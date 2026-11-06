@@ -55,7 +55,7 @@ Details: [docs/architecture.md](docs/architecture.md).
 ## Quickstart
 
 Requirements: macOS (the only tested platform; iTerm support is macOS-only), tmux, Claude Code, Rust (to build),
-Node ≥ 22 (for the web app), Tailscale + ssh between machines for multi-host use.
+Node ≥ 22.13 (for the web app), Tailscale + ssh between machines for multi-host use.
 
 Build prerequisites: a Rust toolchain ([rustup](https://rustup.rs); the repo pins it in
 `rust-toolchain.toml`) and, on macOS, the Xcode Command Line Tools (`xcode-select --install`) for

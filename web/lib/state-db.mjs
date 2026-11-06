@@ -4,7 +4,7 @@
 // `slack-links.json`, `pr-notes/*.json`, `reviews/*.json`, …: lib/state-items.json) live in
 // `<state dir>/overmind.db` once the CLI has imported them (it owns the migration: backup,
 // verify, `overmind state migrate`). Until then — and for any other path, or a Node without
-// `node:sqlite` (before 22.13 without --experimental-sqlite) — `readText`/`writeText` are plain
+// `node:sqlite` (an unsupported Node < 22.13; server.mjs refuses those) — `readText`/`writeText` are plain
 // file reads and atomic writes, exactly as before.
 //
 // Every write also rewrites the item's JSON file (the mirror an older overmind keeps using) inside
@@ -21,7 +21,7 @@ let sqlite = null;
 try {
   sqlite = await import('node:sqlite');
 } catch {
-  sqlite = null; // Node < 22.13 without --experimental-sqlite: files only
+  sqlite = null; // unsupported Node < 22.13 (server.mjs refuses to start there): files only
 }
 export const sqliteAvailable = () => sqlite !== null;
 

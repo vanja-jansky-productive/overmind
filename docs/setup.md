@@ -43,7 +43,7 @@ Any Apple Silicon Mac works (a Mac mini is ideal; a laptop with the lid closed o
      unencrypted disk.
 5. **Homebrew** — install from [brew.sh](https://brew.sh), then:
    ```sh
-   brew install tmux node      # node ≥ 22, for the web app
+   brew install tmux node      # node ≥ 22.13, for the web app
    brew install mosh           # optional, nicer on flaky mobile links
    ```
 6. **PATH for non-login shells.** `ssh workstation 'tmux ...'` runs a non-interactive,

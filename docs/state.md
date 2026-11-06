@@ -52,10 +52,9 @@ the database.
 
 - Rust: `rusqlite` with `bundled` (SQLite compiled in; no system library on any host).
 - Node: the built-in `node:sqlite` — no npm dependency. It is unflagged from Node 22.13 (and
-  23.4); on 22.5–22.12 it needs `--experimental-sqlite`, before that it does not exist. The web
-  server keeps `engines: >=22`: where `node:sqlite` cannot load it keeps using the JSON files,
-  which stay current (see the mirror below), and the CLI imports what it writes. Node 22.13+ is
-  recommended.
+  23.4), so the web server requires Node ≥ 22.13 (`engines`, and `server.mjs` refuses to start on
+  an older one). `state-db.mjs` still falls back to the JSON files if `node:sqlite` cannot load
+  (e.g. a test run on an unsupported Node); the mirror keeps them current.
 
 ## Schema
 

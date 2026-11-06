@@ -48,6 +48,15 @@ import { createMemos } from './lib/memos.mjs';
 import { createApi } from './lib/api.mjs';
 import { createHttpServer } from './lib/app.mjs';
 
+// node:sqlite (the state database, docs/state.md) is unflagged from Node 22.13.
+{
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 13)) {
+    console.error(`overmind-web needs Node >= 22.13 (node:sqlite); this is ${process.version}`);
+    process.exit(1);
+  }
+}
+
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const NAME = 'overmind-web';
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;

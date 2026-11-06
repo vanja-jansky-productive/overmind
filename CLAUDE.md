@@ -14,7 +14,7 @@ crates/overmind/          the `overmind` binary + library
   SKILL.md             Claude Code skill installed by `overmind skill install`
   tests/               integration tests
 crates/overmind-desktop/  Overmind.app: Tauri 2 shell around the web UI (not a default member — use -p overmind-desktop)
-web/                   web server (server.mjs, lib/), Node >= 22, no npm deps
+web/                   web server (server.mjs, lib/), Node >= 22.13, no npm deps
   ui/                  React + shadcn/ui PWA (npm, Vite build → ui/dist, gitignored) — see web/ui/README.md
 docs/                  setup, architecture, CLI reference, migration, desktop, operator; research
                        and live findings (perf-research.md, codex-findings.md)

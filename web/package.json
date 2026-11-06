@@ -6,7 +6,7 @@
   "description": "HTTP API + mobile PWA for supervising and steering Claude Code sessions across hosts.",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "node server.mjs",
