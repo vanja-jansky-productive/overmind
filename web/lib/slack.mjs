@@ -43,10 +43,9 @@
 // State (`<overmind state>/slack-links.json`, 0600): the links, their undelivered messages, and the
 // ended ones (the last MAX_ENDED, for the list).
 import { randomBytes } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
-import path from 'node:path';
 
 import { findSession } from './util.mjs';
+import { fileStore } from './state-db.mjs';
 
 export const API = 'https://slack.com/api';
 export const TOKEN_NAMES = Object.freeze({ bot: 'SLACK_BOT_TOKEN', app: 'SLACK_APP_TOKEN' });
@@ -508,7 +507,7 @@ export function createSocketClient({ getAppToken, onEvent, fetch = globalThis.fe
  *   download      async (url) => { bytes, type } — a Slack file (createSlackDownload); none = no `overmind slack file`
  *   sessionUrl    (host, sessionId) => the session's page in Overmind's web UI, for the owner's DM (null: none)
  */
-export function createSlackBridge({ settings = {}, self = null, call, socket = null, listSessions, send, spawn = null, file, download = null, sessionUrl = null, now = Date.now, log = () => {}, tickMs = TICK_MS }) {
+export function createSlackBridge({ settings = {}, self = null, call, socket = null, listSessions, send, spawn = null, file, store = fileStore, download = null, sessionUrl = null, now = Date.now, log = () => {}, tickMs = TICK_MS }) {
   let links = []; // active
   let ended = [];
   let loaded = false;
@@ -528,7 +527,7 @@ export function createSlackBridge({ settings = {}, self = null, call, socket = n
     if (loaded) return;
     loaded = true;
     try {
-      const data = JSON.parse(await fsp.readFile(file, 'utf8'));
+      const data = JSON.parse(await store.readText(file));
       links = Array.isArray(data.links) ? data.links : [];
       // Links from before `postedIn`: a thread link it already answered in counts as its thread.
       for (const l of links) if (!l.postedIn && l.replies > 0 && l.threadTs) l.postedIn = [l.threadTs];
@@ -541,10 +540,7 @@ export function createSlackBridge({ settings = {}, self = null, call, socket = n
   function save() {
     const data = JSON.stringify({ links, ended }, null, 2);
     saving = saving.then(async () => {
-      await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${process.pid}.tmp`;
-      await fsp.writeFile(tmp, data, { mode: 0o600 });
-      await fsp.rename(tmp, file);
+      await store.writeText(file, data, { mode: 0o600 });
     }).catch((err) => log(`[slack] cannot write ${file}: ${err.message}`));
     return saving;
   }

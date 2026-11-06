@@ -29,6 +29,7 @@ import { createDiffer } from './lib/diff.mjs';
 import { createReviews } from './lib/reviews.mjs';
 import { createAsks } from './lib/asks.mjs';
 import { createPrNotes } from './lib/pr-notes.mjs';
+import { createStateStore } from './lib/state-db.mjs';
 import { createFiles } from './lib/files.mjs';
 import { createNotes } from './lib/notes.mjs';
 import { createSpawnDirsEditor } from './lib/spawn-dirs.mjs';
@@ -163,6 +164,12 @@ const stacks = createStacks({
   syncIntervalMs: config.stacks.syncMinutes * 60 * 1000,
   log,
 });
+// The state database (docs/state.md): the durable state files, once the CLI imported them.
+const stateStore = createStateStore({
+  stateDir: overmindStateDir(process.env),
+  db: process.env.OVERMIND_STATE_DB === 'off' ? 'off' : process.env.OVERMIND_STATE_DB ? expandHome(process.env.OVERMIND_STATE_DB) : null,
+  log,
+});
 // Inbox: the live to-do list, run by the `inbox.host` server only (the others proxy to it).
 const inbox = config.inbox.enabled
   ? createInbox({
@@ -172,6 +179,7 @@ const inbox = config.inbox.enabled
       ask: createClaudeAsk({ bin: claudeBin, run }),
       agent: createAgentAsk({ bin: claudeBin, run }),
       file: path.join(overmindStateDir(process.env), 'inbox.json'),
+      store: stateStore,
       log,
     })
   : null;
@@ -230,6 +238,7 @@ if (config.slack.enabled) {
       return r.body;
     },
     file: path.join(overmindStateDir(process.env), 'slack-links.json'),
+    store: stateStore,
     download: createSlackDownload({ getToken: getBotToken }),
     // The owner's DM about a blocked session links to it in the web UI of the session's host.
     sessionUrl: (host, id) => {
@@ -242,6 +251,7 @@ if (config.slack.enabled) {
 // Prompt queue: messages typed while a session works go in one per run, once it is idle again.
 const queue = createPromptQueue({
   file: path.join(overmindStateDir(process.env), 'prompt-queue.json'),
+  store: stateStore,
   listSessions: async () => {
     const host = await overmind.localHost({ force: true });
     return host.ok ? host.sessions : null;
@@ -308,10 +318,11 @@ const handleApi = createApi({
   // Diff reviewer side questions: a read-only `claude -p` fork of the session, kept in memory only.
   asks: createAsks({ bin: claudeBin }),
   // PR review notes (the reviewer on a PR without a session); posting one runs this host's gh.
-  prNotes: createPrNotes({ dir: path.join(overmindStateDir(process.env), 'pr-notes'), gh: (args, opts) => run(ghBin, args, opts) }),
+  prNotes: createPrNotes({ dir: path.join(overmindStateDir(process.env), 'pr-notes'), store: stateStore, gh: (args, opts) => run(ghBin, args, opts) }),
   // Diff reviewer threads: typed into the session like a send, answers read from its transcript.
   reviews: createReviews({
     dir: path.join(overmindStateDir(process.env), 'reviews'),
+    store: stateStore,
     send: (session, text) => backend.send(session, text),
     messages: async (session) => (await transcripts.messages(session, 500))?.messages ?? null,
   }),

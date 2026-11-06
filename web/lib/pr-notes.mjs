@@ -9,8 +9,8 @@
 // A note answers in the shape of a review thread (status: draft, one entry, no replies), so the
 // reviewer renders both the same way; `posted` says where it went on GitHub.
 import { randomBytes } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { fileStore } from './state-db.mjs';
 
 export const MAX_BODY = 8000;
 export const MAX_CODE_LINES = 60;
@@ -80,7 +80,7 @@ export function notesPrompt(notes, { summary = '' } = {}) {
  *   dir   where the per-PR files live
  *   gh    async (args, opts) → { stdout } — `gh` (posting a note)
  */
-export function createPrNotes({ dir, gh = null, now = () => Date.now(), randomId = () => randomBytes(4).toString('hex') }) {
+export function createPrNotes({ dir, store = fileStore, gh = null, now = () => Date.now(), randomId = () => randomBytes(4).toString('hex') }) {
   const fileOf = ({ owner, repo, number }) => {
     if (!validPrName(owner) || !validPrName(repo) || !Number.isInteger(number) || number <= 0) throw new NoteError('invalid pull request', 400);
     return path.join(dir, `${owner.toLowerCase()}__${repo.toLowerCase()}__${number}.json`);
@@ -101,7 +101,7 @@ export function createPrNotes({ dir, gh = null, now = () => Date.now(), randomId
   };
   async function load(file) {
     try {
-      const data = JSON.parse(await fsp.readFile(file, 'utf8'));
+      const data = JSON.parse(await store.readText(file));
       return Array.isArray(data?.notes) ? data.notes : [];
     } catch (err) {
       if (err?.code === 'ENOENT') return [];
@@ -109,10 +109,7 @@ export function createPrNotes({ dir, gh = null, now = () => Date.now(), randomId
     }
   }
   async function save(file, notes) {
-    await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify({ notes }, null, 1), { mode: 0o600 });
-    await fsp.rename(tmp, file);
+    await store.writeText(file, JSON.stringify({ notes }, null, 1), { mode: 0o600 });
   }
   const state = (notes) => ({ threads: notes.map(noteThread), reviews: [], drafts: notes.filter((n) => !n.posted).length });
 

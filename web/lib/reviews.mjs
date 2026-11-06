@@ -13,8 +13,8 @@
 // session's host (dir 0700, files 0600, atomic temp + rename). Replies are copied into the file
 // as they are read, so a thread keeps its answer after the transcript window moves on.
 import { randomBytes } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { fileStore } from './state-db.mjs';
 
 export const MAX_BODY = 8000;
 /** Lines of selected code quoted per comment (the rest is elided). */
@@ -158,9 +158,8 @@ export function turnsByThread(messages) {
  *   messages  (session) → transcript messages ([{ role, kind, text, ts, final, queued }]) or null
  *   now, randomId   (tests)
  */
-export function createReviews({ dir, send, messages, now = () => Date.now(), randomId = () => randomBytes(3).toString('hex') }) {
+export function createReviews({ dir, store = fileStore, send, messages, now = () => Date.now(), randomId = () => randomBytes(3).toString('hex') }) {
   const locks = new Map(); // session id → the tail of its write chain
-  let writeSeq = 0;
 
   const fileOf = (sid) => {
     if (!SESSION_ID_RE.test(sid)) throw new ReviewError('invalid session id', 400);
@@ -169,7 +168,7 @@ export function createReviews({ dir, send, messages, now = () => Date.now(), ran
 
   async function read(sid) {
     try {
-      const data = JSON.parse(await fsp.readFile(fileOf(sid), 'utf8'));
+      const data = JSON.parse(await store.readText(fileOf(sid)));
       return { session: sid, threads: Array.isArray(data.threads) ? data.threads : [], reviews: Array.isArray(data.reviews) ? data.reviews : [] };
     } catch (err) {
       if (err?.code === 'ENOENT') return { session: sid, threads: [], reviews: [] };
@@ -178,11 +177,7 @@ export function createReviews({ dir, send, messages, now = () => Date.now(), ran
   }
 
   async function write(sid, state) {
-    await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-    const file = fileOf(sid);
-    const tmp = `${file}.${process.pid}.${++writeSeq}.tmp`;
-    await fsp.writeFile(tmp, `${JSON.stringify({ session: sid, threads: state.threads, reviews: state.reviews }, null, 2)}\n`, { mode: 0o600 });
-    await fsp.rename(tmp, file);
+    await store.writeText(fileOf(sid), `${JSON.stringify({ session: sid, threads: state.threads, reviews: state.reviews }, null, 2)}\n`, { mode: 0o600 });
   }
 
   /** Run `fn(state)` under the session's lock; it returns { state?, result }. */

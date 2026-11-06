@@ -12,9 +12,8 @@
 //
 // State (`<overmind state>/prompt-queue.json`, 0600): { [session id]: { items, paused, after } }.
 import { randomBytes } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
-import path from 'node:path';
 
+import { fileStore } from './state-db.mjs';
 import { findSession, validateSendText } from './util.mjs';
 
 export const MAX_ITEMS = 20;
@@ -42,12 +41,14 @@ function validText(text) {
 /**
  * @param {object} deps
  *   file          the state file
+ *   store         reads/writes it (lib/state-db.mjs: the state db once imported; default plain files)
  *   listSessions  () → the local sessions (overmind list rows) or null when discovery failed
  *   send          (session, text) → typed into the session (lib/backends.mjs#send)
  *   log, now, randomId, tickMs   (tests)
  */
 export function createPromptQueue({
   file,
+  store = fileStore,
   listSessions,
   send,
   log = () => {},
@@ -59,12 +60,11 @@ export function createPromptQueue({
   let chain = Promise.resolve(); // one change at a time
   let timer = null;
   let stopped = true;
-  let writeSeq = 0;
 
   async function load() {
     if (state) return state;
     try {
-      const data = JSON.parse(await fsp.readFile(file, 'utf8'));
+      const data = JSON.parse(await store.readText(file));
       state = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
     } catch (err) {
       if (err?.code !== 'ENOENT') log(`[queue] unreadable ${file}: ${err?.message ?? err}`);
@@ -77,10 +77,7 @@ export function createPromptQueue({
   }
 
   async function save() {
-    await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${process.pid}.${++writeSeq}.tmp`;
-    await fsp.writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-    await fsp.rename(tmp, file);
+    await store.writeText(file, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
   }
 
   /** Run `fn(state)` after every earlier change; it returns true when the state changed. */

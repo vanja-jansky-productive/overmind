@@ -21,9 +21,8 @@
 // when each item was first seen.
 
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
+import { fileStore } from './state-db.mjs';
 
 export const SECTIONS = ['quick', 'waiting', 'mine'];
 /** Tasks in progress count as "your work" when touched this recently. */
@@ -401,9 +400,9 @@ export function createAgentAsk({ bin = 'claude', run, timeoutMs = 6 * 60 * 1000,
 
 // ------------------------------------------------------------------ the store
 
-export function loadState(file) {
+export function loadState(file, store = fileStore) {
   try {
-    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const s = JSON.parse(store.readTextSync(file));
     return {
       firstSeen: s.firstSeen && typeof s.firstSeen === 'object' ? s.firstSeen : {},
       comms: s.comms && Array.isArray(s.comms.items) ? s.comms : { at: null, items: [], error: null },
@@ -415,11 +414,8 @@ export function loadState(file) {
   }
 }
 
-function saveState(file, state) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-  fs.renameSync(tmp, file);
+function saveState(file, state, store = fileStore) {
+  store.writeTextSync(file, `${JSON.stringify(state, null, 2)}\n`);
 }
 
 // ------------------------------------------------------------------ the pass
@@ -441,13 +437,14 @@ export function createInbox({
   ask,
   agent,
   file,
+  store = fileStore,
   passMs = 2 * 60 * 1000,
   now = Date.now,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   log = () => {},
 }) {
-  const state = loadState(file);
+  const state = loadState(file, store);
   const sources = {
     github: { at: null, ok: true, error: null, count: 0 },
     productive: { at: null, ok: true, error: null, count: 0 },
@@ -494,7 +491,7 @@ export function createInbox({
 
   function persist() {
     try {
-      saveState(file, state);
+      saveState(file, state, store);
     } catch (err) {
       log(`[inbox] cannot save ${file}: ${err.message}`);
     }
