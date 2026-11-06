@@ -46,7 +46,9 @@ export function split(rel, doc) {
     const meta = {};
     const recs = [];
     for (const [f, v] of Object.entries(doc)) {
-      if (Array.isArray(v)) {
+      if (f === '') {
+        meta[f] = v; // the doc's own record's coll: kept whole
+      } else if (Array.isArray(v)) {
         meta[f] = [];
         v.forEach((x, i) => recs.push(rec(f, i, i, x)));
       } else if (isObj(v)) {
@@ -70,6 +72,7 @@ export function join(shape, recs) {
   if (!meta) throw new Error('state db: a doc without its own record');
   const m = JSON.parse(meta.body);
   for (const [f, v] of Object.entries(m)) {
+    if (f === '') continue;
     const mine = sorted.filter((r) => r.coll === f);
     if (Array.isArray(v)) for (const r of mine) v.push(JSON.parse(r.body));
     else if (isObj(v)) for (const r of mine) v[r.key] = JSON.parse(r.body);
@@ -152,7 +155,12 @@ export function createStateStore({ stateDir, db = null, log = () => {} }) {
 
   /** The connection once the database holds the imported state, else null. */
   function open() {
-    if (ready) return conn;
+    if (ready) {
+      // A newer CLI may have upgraded the schema since: re-check (cheap) before every use.
+      const v = Number(Object.values(conn.prepare('PRAGMA user_version').get())[0]);
+      if (v === 1) return conn;
+      ready = false;
+    }
     if (!fs.existsSync(dbPath)) return null;
     if (!conn) {
       conn = new sqlite.DatabaseSync(dbPath);

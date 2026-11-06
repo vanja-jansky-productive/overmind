@@ -76,12 +76,15 @@ pub fn run(cmd: StateCmd) -> Result<i32> {
                     d.display()
                 )));
             }
-            let written = state::export_json(&ctx, to.as_deref())?;
+            let (written, skipped) = state::export_json(&ctx, to.as_deref())?;
             for w in &written {
                 println!("{}", crate::core::tools::tildify(w));
             }
             eprintln!("{} file(s) written", written.len());
-            Ok(0)
+            for s in &skipped {
+                eprintln!("skipped {s} — its mirror (or the backup) still has it");
+            }
+            Ok(if skipped.is_empty() { 0 } else { 1 })
         }
     }
 }

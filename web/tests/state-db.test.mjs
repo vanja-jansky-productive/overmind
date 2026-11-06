@@ -48,6 +48,7 @@ test('items and the record split match the CLI', () => {
     ['prompt-queue.json', {}],
     ['inbox.json', null],
     ['done.json', [1, 2]],
+    ['groups.json', { '': [1, 2], x: { '': { a: 1 } }, y: [] }],
   ]) {
     const { shape, recs } = split(rel, doc);
     const back = join(shape, recs);
@@ -116,6 +117,23 @@ test('once imported: writes go to the database and the mirror; an older writer i
   assert.equal(await store.readText(marker), 'boot\n');
   assert.equal(db.prepare("SELECT count(*) AS n FROM docs WHERE path = 'web-restored-boot'").get().n, 0);
   assert.deepEqual(logs, []);
+});
+
+test('a schema upgraded under a running server is noticed: files from then on', { skip: !sqliteAvailable() }, async (t) => {
+  const dir = stateDir(t);
+  const db = imported(dir);
+  t.after(() => db.close());
+  const logs = [];
+  const store = createStateStore({ stateDir: dir, log: (l) => logs.push(l) });
+  t.after(() => store.close());
+  const file = path.join(dir, 'inbox.json');
+  await store.writeText(file, '{"a":1}');
+  assert.ok(store.usesDb());
+  db.exec('PRAGMA user_version = 2');
+  await store.writeText(file, '{"a":2}');
+  assert.equal(db.prepare("SELECT body FROM records WHERE path = 'inbox.json'").get().body, '{"a":1}', 'no v1 write into a v2 database');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"a":2}');
+  assert.match(logs[0], /newer than this web server/);
 });
 
 test('a newer schema is refused: files, said once', { skip: !sqliteAvailable() }, async (t) => {

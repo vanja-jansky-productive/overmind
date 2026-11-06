@@ -339,7 +339,8 @@ fn export_json_writes_the_old_layout() {
     put(&ctx, "pr-notes/o__r__1.json", r#"{"notes":[{"id":"n1"}]}"#);
     migrate(&ctx, &MigrateOpts::default()).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let written = export_json(&ctx, Some(out.path())).unwrap();
+    let (written, skipped) = export_json(&ctx, Some(out.path())).unwrap();
+    assert!(skipped.is_empty());
     assert_eq!(written.len(), 2);
     assert_eq!(
         parse(&std::fs::read_to_string(out.path().join("lessons.json")).unwrap()),
@@ -406,4 +407,66 @@ fn concurrent_writers_wait_instead_of_failing() {
     let c = open(&ctx.db, &ctx.backup_root()).unwrap();
     let v = load_doc(&c, "prs-seen.json").unwrap().unwrap();
     assert_eq!(v.as_object().unwrap().len(), 200);
+}
+
+#[test]
+fn lone_surrogates_from_node_parse_as_replacement_chars() {
+    // JSON.stringify("x\uD83D") — half an emoji, as a `slice` can leave it.
+    let node = r#"{"a":"x\ud83d","b":"\ud83d\ude00","c":"\\ud83d","d":"\udc00y"}"#;
+    assert!(serde_json::from_str::<Value>(node).is_err());
+    let v = parse_json(node).unwrap();
+    assert_eq!(v["a"], "x\u{fffd}");
+    assert_eq!(v["b"], "\u{1f600}");
+    assert_eq!(v["c"], "\\ud83d");
+    assert_eq!(v["d"], "\u{fffd}y");
+    assert!(parse_json("{nope").is_err());
+}
+
+#[test]
+fn an_empty_field_name_stays_in_the_doc_record() {
+    let v = parse(r#"{"": [1, 2], "x": {"": {"a": 1}}, "y": []}"#);
+    let (shape, recs) = split("groups.json", &v);
+    assert_eq!(join(shape, &recs).unwrap(), v);
+}
+
+#[test]
+fn two_processes_migrating_at_once_import_once() {
+    let (_d, ctx) = tmp();
+    put(&ctx, "lessons.json", LESSONS);
+    let reps: Vec<Report> = (0..4)
+        .map(|_| {
+            let ctx = ctx.clone();
+            std::thread::spawn(move || migrate(&ctx, &MigrateOpts::default()).unwrap())
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .collect();
+    assert_eq!(reps.iter().filter(|r| r.verified).count(), 1);
+    assert_eq!(reps.iter().filter(|r| r.already).count(), 3);
+    assert_eq!(std::fs::read_dir(ctx.backup_root()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_failed_automatic_migration_waits_an_hour() {
+    let (_d, ctx) = tmp();
+    assert!(auto_due(&ctx));
+    std::fs::write(
+        ctx.failed_marker(),
+        json!({"at": now_iso(), "error": "x"}).to_string(),
+    )
+    .unwrap();
+    assert!(!auto_due(&ctx));
+    let old = (chrono::Utc::now() - chrono::Duration::hours(2))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    std::fs::write(
+        ctx.failed_marker(),
+        json!({"at": old, "error": "x"}).to_string(),
+    )
+    .unwrap();
+    assert!(auto_due(&ctx));
+    // A successful migration clears it.
+    migrate(&ctx, &MigrateOpts::default()).unwrap();
+    assert!(!ctx.failed_marker().exists());
 }

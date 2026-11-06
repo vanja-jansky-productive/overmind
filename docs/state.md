@@ -117,8 +117,15 @@ records the file's inode, size and mtime.
   when it differs, the file is imported over the item (records replaced, logged in
   `legacy_writes`, shown by `state status`). That is the old last-writer-wins semantics: the
   older writer read the current mirror, changed it, wrote it.
-- A **mirror that is missing** is rewritten from the database (a deletion is not imported); one
-  that **does not parse** is copied into `backup/foreign-<ts>/` and rewritten.
+- A **mirror that is missing** is rewritten from the database (a deletion is not imported — so
+  `rm`-ing a state file to reset it no longer works: the next read brings it back; reset through
+  the command that owns it, e.g. `restore --forget-all`); one that **does not parse** is copied
+  into `backup/foreign-<ts>/` and rewritten.
+- **Limit**: the stat check compares inode, size and mtime. On Linux (ext4 reuses inodes, mtime
+  ticks are a few ms) two quick same-size rewrites by an older binary could come back to the
+  recorded triple and go unnoticed; on macOS (APFS never reuses inode numbers) they cannot.
+- **Schema**: every use re-checks `user_version`; a process that finds a schema newer than its
+  own (a newer overmind upgraded the database under it) goes back to the files — an older writer.
 - **Crash safety**: the database commits after the mirror is written. A crash in between leaves
   a mirror the database did not record — the next read imports it, which is the write that was
   being made. A crash before that leaves the old mirror and the old records.
@@ -135,6 +142,9 @@ layer and an always-current rollback.
 write of any process (`overmind list` runs it within seconds of an upgrade). One migration at a
 time: an exclusive lock on `overmind.db.migrate.lock`, re-checked once held. Steps:
 
+0. **Probe**: the whole import and verification (steps 4–5) first runs in an in-memory
+   database. A doc that would not survive stops the migration *before* a backup is made, so a
+   failure that repeats does not pile up backups.
 1. **Inventory**: every item above that exists, and every stale `*.json.*.tmp` next to one
    (untouched in the last 10 minutes, so a writer's in-flight temp is never taken).
 2. **Backup** to `backup/pre-sqlite-<UTC yyyymmddThhmmssZ>/`: each item's bytes are read once,
@@ -169,7 +179,11 @@ what would be backed up, moved and imported, with record counts and the verifica
   detected, backups. `overmind doctor` reports the same in one line.
 - `overmind state export-json [--to <dir>]`: writes every doc back in the old JSON layout — by
   default over the mirrors in the state dir, or into `<dir>` (a fresh dir: nothing in the state
-  dir is touched).
+  dir is touched). A doc that cannot be rebuilt is skipped and named (exit 1), not fatal.
+
+Node's `JSON.stringify` writes a lone UTF-16 surrogate (half an emoji cut by a `slice`) as
+`\udXXX`, which SQLite accepts and serde does not: the CLI reads such a string with U+FFFD in its
+place.
 
 **Rolling back to an older overmind**: run `overmind state export-json` (the mirrors are current
 anyway), install the older version, and move `overmind.db*` aside (`mv overmind.db

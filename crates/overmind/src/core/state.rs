@@ -129,6 +129,57 @@ fn is_map(rel: &str) -> bool {
 
 // ------------------------------------------------------------------ records
 
+/// Parse JSON the web server may have written: Node's `JSON.stringify` escapes a lone UTF-16
+/// surrogate (half an emoji cut by a `slice`) as `\udXXX`, which serde rejects. Those become
+/// U+FFFD; anything else that does not parse is still an error.
+pub fn parse_json(text: &str) -> serde_json::Result<Value> {
+    match serde_json::from_str(text) {
+        Ok(v) => Ok(v),
+        Err(e) if text.contains("\\ud") || text.contains("\\uD") => {
+            serde_json::from_str(&lone_surrogates_replaced(text)).map_err(|_| e)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn lone_surrogates_replaced(text: &str) -> String {
+    let b = text.as_bytes();
+    let hex = |i: usize| -> Option<u16> {
+        let h = text.get(i..i + 4)?;
+        u16::from_str_radix(h, 16).ok()
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i + 1 < b.len() {
+        if b[i] == b'\\' {
+            if b[i + 1] == b'u'
+                && let Some(u) = hex(i + 2)
+                && (0xD800..=0xDFFF).contains(&u)
+            {
+                let paired = (0xD800..0xDC00).contains(&u)
+                    && b.get(i + 6) == Some(&b'\\')
+                    && b.get(i + 7) == Some(&b'u')
+                    && hex(i + 8).is_some_and(|l| (0xDC00..=0xDFFF).contains(&l));
+                if paired {
+                    i += 12;
+                    continue;
+                }
+                out.push_str(&text[last..i]);
+                out.push_str("\\ufffd");
+                i += 6;
+                last = i;
+                continue;
+            }
+            i += 2; // any other escape, including an escaped backslash
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rec {
     pub coll: String,
@@ -161,6 +212,10 @@ pub fn split(rel: &str, doc: &Value) -> (&'static str, Vec<Rec>) {
             let mut out = Vec::new();
             for (f, v) in m {
                 match v {
+                    // An empty field name is the doc's own record's coll: kept whole.
+                    _ if f.is_empty() => {
+                        meta.insert(f.clone(), v.clone());
+                    }
                     Value::Array(a) => {
                         meta.insert(f.clone(), Value::Array(vec![]));
                         out.extend(
@@ -189,7 +244,7 @@ pub fn split(rel: &str, doc: &Value) -> (&'static str, Vec<Rec>) {
 pub fn join(shape: &str, recs: &[Rec]) -> Result<Value> {
     let mut recs: Vec<&Rec> = recs.iter().collect();
     recs.sort_by(|a, b| (&a.coll, a.ord).cmp(&(&b.coll, b.ord)));
-    let parse = |r: &Rec| -> Result<Value> { Ok(serde_json::from_str(&r.body)?) };
+    let parse = |r: &Rec| -> Result<Value> { Ok(parse_json(&r.body)?) };
     match shape {
         "map" => {
             let mut m = Map::new();
@@ -209,7 +264,7 @@ pub fn join(shape: &str, recs: &[Rec]) -> Result<Value> {
                     "state db: a doc record that is not an object".into(),
                 ));
             };
-            for (f, v) in m.iter_mut() {
+            for (f, v) in m.iter_mut().filter(|(f, _)| !f.is_empty()) {
                 let mine = recs.iter().filter(|r| &r.coll == f);
                 match v {
                     Value::Array(a) => {
@@ -637,6 +692,22 @@ fn with_db<T>(ctx: &Ctx, f: impl FnOnce(&Connection) -> Result<T>) -> Option<Res
         map.insert(ctx.db.clone(), conn);
     }
     let conn = map.get(&ctx.db)?;
+    // A newer overmind may have upgraded the schema since this process opened it.
+    match user_version(conn) {
+        Ok(v) if v == schema_version() => {}
+        Ok(v) => {
+            warn_once(&format!(
+                "schema {v} is not this overmind's ({}) — update it",
+                schema_version()
+            ));
+            map.remove(&ctx.db);
+            return None;
+        }
+        Err(e) => {
+            warn_once(&e.to_string());
+            return None;
+        }
+    }
     Some(f(conn))
 }
 
@@ -704,7 +775,7 @@ pub fn write_text_in(ctx: &Ctx, path: &Path, text: &str) -> Result<()> {
     let Some(rel) = ctx.rel(path) else {
         return plain();
     };
-    let Ok(doc) = serde_json::from_str::<Value>(text) else {
+    let Ok(doc) = parse_json(text) else {
         return plain();
     };
     match with_db(ctx, |c| {
@@ -757,7 +828,7 @@ fn sync_and_load(ctx: &Ctx, c: &Connection, rel: &str, path: &Path) -> Result<Op
         }
         (doc, Some(bytes)) => {
             let text = String::from_utf8_lossy(&bytes).into_owned();
-            match (serde_json::from_str::<Value>(&text), doc) {
+            match (parse_json(&text), doc) {
                 (Ok(fv), Some(v)) if fv == v => {
                     set_fp(&tx, rel, before)?;
                     Some(text)
@@ -1013,6 +1084,56 @@ fn new_backup_dir(ctx: &Ctx) -> PathBuf {
     dir
 }
 
+/// Import `sources` in `tx` and read each back (filling `rep.items`); the docs that differ.
+fn import_and_verify(
+    tx: &Connection,
+    sources: &[Source],
+    dry_run: bool,
+    rep: &mut Report,
+) -> Result<Vec<String>> {
+    let mut parsed = Vec::new();
+    for s in sources {
+        let text = String::from_utf8_lossy(&s.bytes);
+        let mut item = ItemReport {
+            path: s.rel.clone(),
+            bytes: s.bytes.len() as u64,
+            sha256: s.sha.clone(),
+            shape: String::new(),
+            records: 0,
+            status: String::new(),
+        };
+        match parse_json(&text) {
+            Ok(v) => {
+                let (shape, recs) = split(&s.rel, &v);
+                item.shape = shape.into();
+                item.records = recs.len();
+                store_doc(tx, &s.rel, &v, "import", Some(s.fp))?;
+                parsed.push((s.rel.clone(), v, recs));
+            }
+            Err(e) => item.status = format!("skipped: not JSON ({e})"),
+        }
+        rep.items.push(item);
+    }
+
+    // Verify: everything read back equals its source.
+    let mut bad = Vec::new();
+    for (rel, v, recs) in &parsed {
+        let status = verify_doc(tx, rel, v, recs)?;
+        let item = rep
+            .items
+            .iter_mut()
+            .find(|i| &i.path == rel)
+            .expect("reported");
+        if status.is_empty() {
+            item.status = if dry_run { "would import" } else { "imported" }.into();
+        } else {
+            item.status = status.clone();
+            bad.push(format!("{rel}: {status}"));
+        }
+    }
+    Ok(bad)
+}
+
 /// What differs between the doc at `rel` read back from the database and its source (`v`, split
 /// into `recs`); empty when nothing does.
 pub fn verify_doc(c: &Connection, rel: &str, v: &Value, recs: &[Rec]) -> Result<String> {
@@ -1086,6 +1207,24 @@ pub fn migrate(ctx: &Ctx, opts: &MigrateOpts) -> Result<Report> {
     let tmps = stale_tmps(ctx);
     rep.stale_tmp = tmps.clone();
 
+    // A doc that would not survive the import stops here, before a backup is made: a failure
+    // that repeats (automatic runs retry hourly) must not pile up backups.
+    if !opts.dry_run {
+        let mem = Connection::open_in_memory().map_err(db_err)?;
+        upgrade(&mem, &ctx.backup_root(), MIGRATIONS)?;
+        let t = immediate(&mem)?;
+        let mut probe = Report::default();
+        let bad = import_and_verify(&t, &sources, true, &mut probe)?;
+        if !bad.is_empty() {
+            rep.items = probe.items;
+            rep.error = Some(format!(
+                "verification failed — nothing imported, no backup made: {}",
+                bad.join("; ")
+            ));
+            return Ok(rep);
+        }
+    }
+
     // Backup, verified, before anything else changes.
     if !opts.dry_run && (!sources.is_empty() || !tmps.is_empty()) {
         let dir = new_backup_dir(ctx);
@@ -1118,51 +1257,7 @@ pub fn migrate(ctx: &Ctx, opts: &MigrateOpts) -> Result<Report> {
     }
 
     let tx = immediate(&conn)?;
-    let mut parsed = Vec::new();
-    for s in &sources {
-        let text = String::from_utf8_lossy(&s.bytes);
-        let mut item = ItemReport {
-            path: s.rel.clone(),
-            bytes: s.bytes.len() as u64,
-            sha256: s.sha.clone(),
-            shape: String::new(),
-            records: 0,
-            status: String::new(),
-        };
-        match serde_json::from_str::<Value>(&text) {
-            Ok(v) => {
-                let (shape, recs) = split(&s.rel, &v);
-                item.shape = shape.into();
-                item.records = recs.len();
-                store_doc(&tx, &s.rel, &v, "import", Some(s.fp))?;
-                parsed.push((s.rel.clone(), v, recs));
-            }
-            Err(e) => item.status = format!("skipped: not JSON ({e})"),
-        }
-        rep.items.push(item);
-    }
-
-    // Verify: everything read back equals its source.
-    let mut bad = Vec::new();
-    for (rel, v, recs) in &parsed {
-        let status = verify_doc(&tx, rel, v, recs)?;
-        let item = rep
-            .items
-            .iter_mut()
-            .find(|i| &i.path == rel)
-            .expect("reported");
-        if status.is_empty() {
-            item.status = if opts.dry_run {
-                "would import"
-            } else {
-                "imported"
-            }
-            .into();
-        } else {
-            item.status = status.clone();
-            bad.push(format!("{rel}: {status}"));
-        }
-    }
+    let bad = import_and_verify(&tx, &sources, opts.dry_run, &mut rep)?;
     if !bad.is_empty() {
         drop(tx); // rolls back
         rep.error = Some(format!(
@@ -1241,12 +1336,18 @@ pub fn status(ctx: &Ctx) -> Result<Value> {
         std::fs::metadata(&ctx.db).map_or(0, |m| m.len())
             + std::fs::metadata(ctx.db.with_extension("db-wal")).map_or(0, |m| m.len())
     );
-    if version == 0 {
+    let imported = if version == 0 { None } else { imported_at(&c)? };
+    if imported.is_none() {
         out["imported"] = json!(false);
+        out["pending"] = json!(
+            inventory(ctx)?
+                .iter()
+                .map(|s| s.rel.clone())
+                .collect::<Vec<_>>()
+        );
         return Ok(out);
     }
-    let imported = imported_at(&c)?;
-    out["imported"] = json!(imported.is_some());
+    out["imported"] = json!(true);
     out["importedAt"] = json!(imported);
     let mut st = c
         .prepare(
@@ -1309,8 +1410,9 @@ pub fn status(ctx: &Ctx) -> Result<Value> {
 }
 
 /// Write every doc back in the old JSON layout: over the mirrors in the state dir (`to: None`),
-/// or under `to`. Returns the paths written.
-pub fn export_json(ctx: &Ctx, to: Option<&Path>) -> Result<Vec<String>> {
+/// or under `to`. Returns the paths written, and the docs skipped with why (one that cannot be
+/// rebuilt does not stop the others).
+pub fn export_json(ctx: &Ctx, to: Option<&Path>) -> Result<(Vec<String>, Vec<String>)> {
     if !ctx.db.exists() {
         return Err(Error::Other(format!(
             "no state database at {}",
@@ -1327,9 +1429,15 @@ pub fn export_json(ctx: &Ctx, to: Option<&Path>) -> Result<Vec<String>> {
         .collect::<std::result::Result<_, _>>()
         .map_err(db_err)?;
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     for rel in rels {
-        let Some(v) = load_doc(&tx, &rel)? else {
-            continue;
+        let v = match load_doc(&tx, &rel) {
+            Ok(Some(v)) => v,
+            Ok(None) => continue,
+            Err(e) => {
+                skipped.push(format!("{rel}: {e}"));
+                continue;
+            }
         };
         let text = pretty(&v);
         match to {
@@ -1356,7 +1464,7 @@ pub fn export_json(ctx: &Ctx, to: Option<&Path>) -> Result<Vec<String>> {
         }
     }
     tx.commit().map_err(db_err)?;
-    Ok(out)
+    Ok((out, skipped))
 }
 
 /// One line for `overmind doctor`.
