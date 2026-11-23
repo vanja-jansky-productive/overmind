@@ -1,6 +1,8 @@
+import { CopyIcon } from 'lucide-react'
 import { Fragment, memo, useContext, type ReactNode } from 'react'
 
 import { FileLinksContext, HighlightContext, type FileLinkApi, type FileLinkSource } from '@/hooks/useFileLinks'
+import { copyWithToast } from '@/lib/clipboard'
 import { linkify, parseMarkdown, type Block, type Inline } from '@/lib/markdown'
 import { splitRanges, termRanges } from '@/lib/notes'
 import { splitPaths } from '@/lib/paths'
@@ -45,6 +47,33 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
     </a>
   )
 }
+
+/**
+ * Copies `text`. Always shown below `lg` (selecting text on a phone is fiddly); on desktop
+ * it appears on hover/focus of the surrounding `group`.
+ */
+function CopyButton({ text, className }: { text: string; className?: string }) {
+  return (
+    <button
+      type="button"
+      aria-label="Copy"
+      title="Copy"
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground active:opacity-60 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 [&_svg]:size-3.5',
+        className,
+      )}
+      onClick={(e) => {
+        e.stopPropagation()
+        void copyWithToast(text)
+      }}
+    >
+      <CopyIcon />
+    </button>
+  )
+}
+
+/** Inline code that reads like a command (more than one word) gets a copy button on phones. */
+const looksLikeCommand = (v: string) => /\S\s+\S/.test(v.trim())
 
 const codeClass = 'rounded-[5px] bg-foreground/[0.07] px-1 py-px font-mono text-[0.86em] [overflow-wrap:anywhere]'
 const fileClass =
@@ -106,6 +135,11 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
           <FileLink key={i} links={links} raw={raw} source="code">
             {code}
           </FileLink>
+        ) : looksLikeCommand(n.v) ? (
+          <span key={i}>
+            {code}
+            <CopyButton text={raw} className="ml-0.5 size-6 align-middle lg:hidden" />
+          </span>
         ) : (
           <Fragment key={i}>{code}</Fragment>
         )
@@ -255,9 +289,12 @@ function BlockView({ b }: { b: Block }) {
       )
     case 'code':
       return (
-        <pre className="overflow-x-auto rounded-lg border border-border/60 bg-background/60 px-2.5 py-2 font-mono text-[0.84em] leading-relaxed">
-          <code data-lang={b.lang || undefined}>{b.text}</code>
-        </pre>
+        <div className="group relative">
+          <pre className="overflow-x-auto rounded-lg border border-border/60 bg-background/60 py-2 pr-9 pl-2.5 font-mono text-[0.84em] leading-relaxed lg:pr-2.5">
+            <code data-lang={b.lang || undefined}>{b.text}</code>
+          </pre>
+          <CopyButton text={b.text} className="absolute top-1 right-1 size-7 bg-background/80" />
+        </div>
       )
   }
 }
