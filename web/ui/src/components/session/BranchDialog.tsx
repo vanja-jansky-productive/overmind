@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { GitBranchIcon, Loader2Icon } from 'lucide-react'
+import { GitForkIcon, Loader2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { api } from '@/api/client'
@@ -115,7 +115,7 @@ function BranchForm({ host, sessionId, harness: source, from, onClose, onOpenSes
     <>
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
-          <GitBranchIcon className="size-4" /> Branch from here
+          <GitForkIcon className="size-4" /> Branch from here
         </DialogTitle>
         <DialogDescription>
           {isPrompt
@@ -238,7 +238,7 @@ function BranchForm({ host, sessionId, harness: source, from, onClose, onOpenSes
             Cancel
           </Button>
           <Button onClick={start} disabled={busy || (isPrompt && !prompt.trim())}>
-            {busy ? <Loader2Icon className="animate-spin" /> : <GitBranchIcon />}
+            {busy ? <Loader2Icon className="animate-spin" /> : <GitForkIcon />}
             Branch
           </Button>
         </div>

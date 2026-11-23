@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react'
-import { ChevronRightIcon, ChevronsUpIcon, ClipboardIcon, ClockIcon, GitBranchIcon, HandIcon, Loader2Icon, MessageSquareDashedIcon, SquareSlashIcon, TerminalIcon } from 'lucide-react'
+import { ChevronRightIcon, ChevronsUpIcon, ClipboardIcon, ClockIcon, GitForkIcon, HandIcon, Loader2Icon, MessageSquareDashedIcon, SquareSlashIcon, TerminalIcon } from 'lucide-react'
 
 import type { Message, SessionDone } from '@/api/types'
 import { DoneCard } from '@/components/session/DoneCard'
@@ -107,7 +107,7 @@ function BranchButton({ m, onBranch }: { m: Message; onBranch: (m: Message) => v
       aria-label="Branch from here"
       className="-my-1 inline-flex size-6 items-center justify-center rounded-full text-dimmer hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
     >
-      <GitBranchIcon className="size-3.5" />
+      <GitForkIcon className="size-3.5" />
     </button>
   )
 }
