@@ -5,6 +5,7 @@ import { AudioLinesIcon, InboxIcon, BotIcon, CircleDotIcon, GaugeIcon, GitPullRe
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { useNotesHosts } from '@/hooks/useNotes'
+import { useScratchpadOpen } from '@/hooks/useScratchpad'
 import { useSettings } from '@/hooks/useSettings'
 import { scratchpad } from '@/lib/scratchpad'
 import { withHint, type ShortcutAction } from '@/lib/shortcuts'
@@ -47,7 +48,7 @@ function useModules(): Module[] {
   return all.filter((m): m is Module => m !== null)
 }
 
-/** One icon button per module (the top bar); the open one is highlighted. The scratchpad has none there: ⌘K or its shortcut. */
+/** One icon button per module (the top bar); the open one (or the open scratchpad) is highlighted. */
 export function ModuleButtons({
   size = 'icon',
   className,
@@ -61,13 +62,14 @@ export function ModuleButtons({
   group?: Module['group']
 }) {
   const [location] = useLocation()
-  const modules = useModules().filter((m) => m.id !== 'scratchpad' && !exclude.includes(m.id) && (!group || m.group === group))
+  const scratchpadOpen = useScratchpadOpen()
+  const modules = useModules().filter((m) => !exclude.includes(m.id) && (!group || m.group === group))
   return (
     <>
       {modules.map((m) => {
         const title = m.hint ? withHint(m.label, m.hint) : m.label
         const path = m.href?.slice(1)
-        const active = !!path && (location === path || location.startsWith(`${path}/`))
+        const active = m.id === 'scratchpad' ? scratchpadOpen : !!path && (location === path || location.startsWith(`${path}/`))
         const cls = cn('text-dimmer hover:text-foreground', className, active && 'bg-accent text-accent-foreground')
         return m.href ? (
           <Button key={m.id} asChild variant="ghost" size={size} className={cls}>
@@ -76,7 +78,7 @@ export function ModuleButtons({
             </a>
           </Button>
         ) : (
-          <Button key={m.id} variant="ghost" size={size} aria-label={m.label} title={title} onClick={m.run} className={cls}>
+          <Button key={m.id} variant="ghost" size={size} aria-label={m.label} aria-pressed={active} title={title} onClick={m.run} className={cls}>
             {m.icon}
           </Button>
         )
