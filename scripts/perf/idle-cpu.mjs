@@ -1,7 +1,7 @@
 // Idle CPU of the web UI in headless WebKit, against the demo API with a frozen clock.
 //
 //   cd scripts/perf && npm install && npx playwright-core install webkit   # once
-//   node scripts/perf/idle-cpu.mjs [--dist web/ui/dist] [--runs 3] [--idle 60] [--only list|session|mobile] [--port 7798] [--json]
+//   node scripts/perf/idle-cpu.mjs [--dist web/ui/dist] [--runs 3] [--idle 60] [--only list|session|mobile] [--port 7798] [--blur] [--json]
 //
 // Starts scripts/guide/mock.mjs (GUIDE_FREEZE=1: every poll answers a byte-identical body, so this
 // measures the "nothing changed" idle case) on GUIDE_PORT `--port` (7798), serving `--dist`. Per run: a fresh
@@ -9,6 +9,8 @@
 // CPU = the summed CPU time of every process whose command line has `ms-playwright/webkit` in it
 // (WebContent / Networking / GPU are XPC services, not children of the browser), so run nothing
 // else on Playwright's WebKit meanwhile. Prints one line per run and the median per scenario.
+// --blur: the window loses focus once ready (a background window: lib/motion.ts pauses looping
+// animations), and each run reports `still` (html[data-still] was set).
 import { execFileSync, spawn } from 'node:child_process'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
@@ -33,6 +35,7 @@ const { values: opts } = parseArgs({
     idle: { type: 'string', default: '60' },
     only: { type: 'string', multiple: true },
     json: { type: 'boolean', default: false },
+    blur: { type: 'boolean', default: false },
     port: { type: 'string', default: '7798' },
   },
 })
@@ -88,13 +91,21 @@ async function measure(name) {
     await page.waitForFunction((t) => document.body?.innerText?.includes(t), sc.ready, { timeout: 30_000, polling: 25 })
     const readyMs = Date.now() - t0
     const loadCpuS = webkitCpu() - c0
+    let still = null
+    if (opts.blur) {
+      still = await page.evaluate(() => {
+        document.hasFocus = () => false
+        window.dispatchEvent(new Event('blur'))
+        return document.documentElement.hasAttribute('data-still')
+      })
+    }
     await page.waitForTimeout(2000)
     const r0 = requests
     const b0 = chatBytes
     const c1 = webkitCpu()
     await page.waitForTimeout(idleS * 1000)
     const idleCpuS = webkitCpu() - c1
-    return { scenario: name, readyMs, loadCpuS: +loadCpuS.toFixed(2), idleCpuS: +idleCpuS.toFixed(2), idleCorePct: +((100 * idleCpuS) / idleS).toFixed(2), idleRequests: requests - r0, idleChatBytes: chatBytes - b0 }
+    return { scenario: name, readyMs, loadCpuS: +loadCpuS.toFixed(2), idleCpuS: +idleCpuS.toFixed(2), idleCorePct: +((100 * idleCpuS) / idleS).toFixed(2), idleRequests: requests - r0, idleChatBytes: chatBytes - b0, ...(opts.blur ? { still } : {}) }
   } finally {
     await browser.close()
     await server.close()
@@ -119,6 +130,7 @@ try {
       idleCorePct: median(rs.map((r) => r.idleCorePct)),
       idleRequests: median(rs.map((r) => r.idleRequests)),
       idleChatBytes: median(rs.map((r) => r.idleChatBytes)),
+      ...(opts.blur ? { still: rs.every((r) => r.still) } : {}),
     }
   }
 } finally {

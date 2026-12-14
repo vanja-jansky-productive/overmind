@@ -345,6 +345,12 @@
   animation: overmind-dot 1.2s infinite ease-in-out;
 }
 
+/* Looping animations stand still while the window is hidden or unfocused (lib/motion.ts): they
+   restyle every frame even when nothing changes. Not the outbox ring: it counts a real timer. */
+html[data-still] :is(.animate-dot, .animate-pulse, .animate-spin, .animate-ping) {
+  animation-play-state: paused;
+}
+
 /* The outbox's countdown ring (components/session/OutboxBubbles.tsx): full → empty. */
 @keyframes overmind-countdown {
   to { stroke-dashoffset: var(--ring-len); }

@@ -311,6 +311,40 @@ every one dumped since, the streaming reply had grown or new messages had landed
 Reproduce: `node scripts/perf/chat-transfer.mjs --mode full|delta --scenario idle|busy [--via-peer] [--verify] [--server <checkout>/web/server.mjs]`
 (scripts/perf/README.md).
 
+## Idle animations (2026-12)
+
+With #36, #37 and #38 shipped, an open session still idled at ~2.3 s of WebKit CPU per minute. Where it
+goes, measured with `scripts/perf/idle-cpu.mjs --only session` (frozen demo API, headless WebKit 26,
+60 s idle, 4 runs per row interleaved, median; this machine's absolute numbers sit higher than the
+#36 table's, and an `after #36` build measures the same as `main` today, so no regression):
+
+| Variant | idle requests / min | CPU s / 60 s | vs main |
+| --- | --- | --- | --- |
+| `main` | 49 | 2.27 | |
+| looping animations off (`reducedMotion`) | 49 | 1.65 | −27 % |
+| animations off + every steady poll at 1 h (what push, #40, would leave) | 6 | 1.44 | −37 % |
+
+- **React is quiet.** A React DevTools-hook walk of an unminified build (render roots per commit):
+  4 commits in 35 s idle, ~140 component renders in all: BriefSection's 15 s clock (~54 renders a
+  tick), BackgroundPanel, a few `<Ago>` labels and the 30 s FocusToggle / SlackLink clocks. ~30 ms
+  of script per 30 s in Chromium.
+- **The looping animations cost the most.** An open busy session runs four infinite CSS
+  animations (the chat's three typing dots, BackgroundWork's pulse dot): ~12 style recalcs a second
+  in Chromium, ~0.6 s/min in WebKit, though nothing changes.
+- **Polling is ~0.2 s/min** on top: push (#40) would save that much CPU; its value is latency.
+- **~1.4 s/min stays** with no animation and no request at all; the list screen idles at ~0.7. Not
+  explained yet: the open session's page size (transcript, layers) is the next suspect.
+
+**Shipped:** `lib/motion.ts` sets `html[data-still]` while the window is hidden or not focused, and
+`index.css` pauses `.animate-dot`, `.animate-pulse`, `.animate-spin` and `.animate-ping` under it
+(not the outbox's countdown ring: it counts a real timer). Overmind mostly sits visible in the
+background, so that is the case it helps. `idle-cpu.mjs --blur` measures it:
+
+| Open session, idle | CPU s / 60 s (4 runs) | median |
+| --- | --- | --- |
+| focused | 2.48 / 2.08 / 2.22 / 2.34 | 2.28 |
+| unfocused (`--blur`) | 1.57 / 1.35 / 1.48 / 1.58 | **1.52 (−33 %)** |
+
 ## Caveats
 
 - WebKit numbers come from headless Playwright WebKit 26, not Overmind.app itself. A's idle cost matched the real app (1.97 vs 2.26 s/min), but the shell's own 0.87 s/min was not re-measured after the fixes. It is likely compositor work driven by the same re-renders.
