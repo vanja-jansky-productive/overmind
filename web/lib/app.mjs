@@ -4,6 +4,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 
 import { HttpError, contentTypeFor, resolveStaticPath, sendJson } from './http.mjs';
 import { BackendError } from './backends.mjs';
@@ -36,6 +38,36 @@ export function cacheControlFor(urlPath) {
   return /^\/assets\/(?:[^/]+\/)*[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(urlPath) ? IMMUTABLE : 'no-cache';
 }
 
+const COMPRESSIBLE = /^(?:text\/|application\/(?:json|manifest\+json|xml)|image\/svg\+xml)/;
+/** Smaller files are not worth a compressed copy; bigger ones are streamed as they are. */
+export const MIN_COMPRESS_BYTES = 1024;
+export const MAX_COMPRESS_BYTES = 16 * 1024 * 1024;
+const COMPRESSED_CACHE_MAX = 32;
+const brotli = promisify(zlib.brotliCompress);
+const gzip = promisify(zlib.gzip);
+const ENCODERS = {
+  // Quality 9, not 11: the UI bundle compresses in ~30 ms instead of ~1.3 s, ~8% bigger.
+  br: (buf) => brotli(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }),
+  gzip: (buf) => gzip(buf, { level: 9 }),
+};
+
+/** The encoding to send for an Accept-Encoding header: br, then gzip, else null (identity). q=0 refuses. */
+export function pickEncoding(header) {
+  if (typeof header !== 'string' || !header) return null;
+  const q = new Map();
+  for (const part of header.split(',')) {
+    const [name, ...params] = part.trim().toLowerCase().split(';');
+    if (!name) continue;
+    const qp = params.map((x) => x.trim()).find((x) => x.startsWith('q='));
+    const v = qp ? Number(qp.slice(2)) : 1;
+    q.set(name, Number.isFinite(v) ? v : 0);
+  }
+  const ok = (name) => (q.has(name) ? q.get(name) > 0 : q.has('*') && q.get('*') > 0);
+  if (ok('br')) return 'br';
+  if (ok('gzip')) return 'gzip';
+  return null;
+}
+
 /** An API result that is a body stream (`files/raw`): headers first, then pipe; a client that goes away stops the read. */
 function pipeResult(res, { status, headers = {}, stream }, logError, context) {
   return new Promise((resolve) => {
@@ -55,6 +87,19 @@ function pipeResult(res, { status, headers = {}, stream }, logError, context) {
 }
 
 export function createHttpServer({ handleApi, uiDir, log = () => {}, logError = () => {} }) {
+  // Compressed static files, by file + validator + encoding: each built once per build.
+  const compressed = new Map();
+  function compressFile(file, key, encoding) {
+    let p = compressed.get(key);
+    if (!p) {
+      p = fsp.readFile(file).then((buf) => ENCODERS[encoding](buf));
+      p.catch(() => compressed.delete(key));
+      compressed.set(key, p);
+      if (compressed.size > COMPRESSED_CACHE_MAX) compressed.delete(compressed.keys().next().value);
+    }
+    return p;
+  }
+
   async function serveStatic(req, res, url) {
     if (!uiDir) {
       sendJson(res, 404, { error: 'not found' });
@@ -87,18 +132,40 @@ export function createHttpServer({ handleApi, uiDir, log = () => {}, logError = 
       return;
     }
 
-    // Weak validator from size + mtime: a reload revalidates (no-cache) and gets a 304.
-    const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+    const contentType = contentTypeFor(file);
+    const encoding =
+      COMPRESSIBLE.test(contentType) && stat.size >= MIN_COMPRESS_BYTES && stat.size <= MAX_COMPRESS_BYTES
+        ? pickEncoding(req.headers['accept-encoding'])
+        : null;
+    // Weak validator from size + mtime (+ encoding: each representation has its own): a reload
+    // revalidates (no-cache) and gets a 304.
+    const base = `${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}`;
+    const etag = `W/"${base}${encoding ? `-${encoding}` : ''}"`;
     const cacheControl = cacheControlFor(url.pathname);
+    const vary = COMPRESSIBLE.test(contentType) ? { vary: 'accept-encoding' } : {};
     if (etagMatches(req.headers['if-none-match'], etag)) {
-      res.writeHead(304, { etag, 'cache-control': cacheControl });
+      res.writeHead(304, { etag, 'cache-control': cacheControl, ...vary });
       res.end();
       return;
     }
+    if (encoding) {
+      const body = await compressFile(file, `${file}\0${base}\0${encoding}`, encoding);
+      res.writeHead(200, {
+        'content-type': contentType,
+        'content-encoding': encoding,
+        'cache-control': cacheControl,
+        etag,
+        ...vary,
+        'content-length': body.length,
+      });
+      res.end(req.method === 'HEAD' ? undefined : body);
+      return;
+    }
     res.writeHead(200, {
-      'content-type': contentTypeFor(file),
+      'content-type': contentType,
       'cache-control': cacheControl,
       etag,
+      ...vary,
       'content-length': stat.size,
     });
     if (req.method === 'HEAD') {

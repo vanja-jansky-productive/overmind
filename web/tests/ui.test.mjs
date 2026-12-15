@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { cacheControlFor, createHttpServer } from '../lib/app.mjs';
+import { cacheControlFor, createHttpServer, pickEncoding } from '../lib/app.mjs';
 import { CLASSIC_UI, normalizeConfig, resolveUiDir } from '../lib/config.mjs';
 
 const HOME = '/home/tester';
@@ -80,4 +80,56 @@ test('server: new UI index is no-cache, hashed assets immutable (also on 304)', 
   const missing = await fetch(`${base}/assets/index-00000000.js`);
   assert.equal(missing.status, 404, 'a stale hashed asset is a 404, not index.html');
   await missing.text();
+});
+
+test('pickEncoding: br before gzip, q=0 refuses, * counts', () => {
+  assert.equal(pickEncoding('gzip, deflate, br'), 'br');
+  assert.equal(pickEncoding('gzip'), 'gzip');
+  assert.equal(pickEncoding('br;q=0, gzip;q=0.5'), 'gzip');
+  assert.equal(pickEncoding('identity'), null);
+  assert.equal(pickEncoding('*'), 'br');
+  assert.equal(pickEncoding('*;q=0'), null);
+  assert.equal(pickEncoding(''), null);
+  assert.equal(pickEncoding(undefined), null);
+});
+
+test('server: text assets are compressed (br, gzip), each with its own ETag; small and binary files are not', async (t) => {
+  const root = tmpWebRoot(t, { built: true });
+  const uiDir = resolveUiDir(null, { webRoot: root, home: HOME });
+  const js = 'console.log("overmind");\n'.repeat(500);
+  fs.writeFileSync(path.join(uiDir, 'assets', 'big-AbCdEf12.js'), js);
+  fs.writeFileSync(path.join(uiDir, 'icon-192.png'), Buffer.alloc(4096, 1));
+  const server = createHttpServer({ handleApi: async () => ({ status: 404, body: { error: 'x' } }), uiDir });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = (p, enc, extra = {}) => fetch(`${base}${p}`, { headers: { 'accept-encoding': enc, ...extra } });
+
+  const etags = {};
+  for (const enc of ['br', 'gzip', 'identity']) {
+    const r = await get('/assets/big-AbCdEf12.js', enc);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-encoding'), enc === 'identity' ? null : enc);
+    assert.equal(r.headers.get('vary'), 'accept-encoding');
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(await r.text(), js, `${enc} decodes to the file`);
+    etags[enc] = r.headers.get('etag');
+  }
+  assert.equal(new Set(Object.values(etags)).size, 3, 'one ETag per representation');
+  assert.equal((await get('/assets/big-AbCdEf12.js', 'br', { 'if-none-match': etags.br })).status, 304);
+  const other = await get('/assets/big-AbCdEf12.js', 'gzip', { 'if-none-match': etags.br });
+  assert.equal(other.status, 200, "a br ETag doesn't validate the gzip copy");
+  await other.text();
+
+  const small = await get('/assets/index-R-dVrV7d.js', 'br');
+  assert.equal(small.headers.get('content-encoding'), null, 'under MIN_COMPRESS_BYTES');
+  await small.text();
+  const png = await get('/icon-192.png', 'br');
+  assert.equal(png.headers.get('content-encoding'), null, 'images are already compressed');
+  assert.equal(png.headers.get('vary'), null);
+  await png.arrayBuffer();
+
+  const head = await fetch(`${base}/assets/big-AbCdEf12.js`, { method: 'HEAD', headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(head.headers.get('content-encoding'), 'gzip');
+  assert.ok(Number(head.headers.get('content-length')) < js.length / 5);
 });

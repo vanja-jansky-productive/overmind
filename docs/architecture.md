@@ -84,7 +84,9 @@ There is no chained hopping: a host dispatches only to hosts in its own config.
 Every machine runs the same `server.mjs`. It:
 
 - serves the static UI, installable as a PWA: the React app built to `web/ui/dist/`
-  (`overmind web build`; until then `/` is a "not built" placeholder);
+  (`overmind web build`; until then `/` is a "not built" placeholder). Text files of 1 KB or
+  more (JS, CSS, HTML, JSON, SVG) go out brotli- or gzip-compressed when the browser accepts it
+  (the 1.4 MB bundle is ~340 KB), each compressed once per build and kept in memory;
 - exposes **its own** sessions, discovered with `overmind list --json` — run when a watched file
   says something changed (the Claude registry, transcripts of live sessions, Codex/pi rollouts,
   the names cache, `done.json`, stacks, Codex hook sidecars) and at least every 30 s while someone is asking, else the
