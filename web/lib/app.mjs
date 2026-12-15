@@ -142,7 +142,9 @@ export function createHttpServer({ handleApi, uiDir, log = () => {}, logError = 
       }
       if (url.pathname.startsWith('/api/')) {
         const result = await handleApi(req, url);
-        if (result?.stream) await pipeResult(res, result, logError, `${req.method} ${req.url}`);
+        // `take`: the route holds the response itself (GET /api/events).
+        if (result?.take) result.take(res);
+        else if (result?.stream) await pipeResult(res, result, logError, `${req.method} ${req.url}`);
         else if (result) sendJson(res, result.status, result.body);
         return;
       }

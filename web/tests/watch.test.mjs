@@ -61,10 +61,12 @@ function setup({ live = [{ session_id: 'sid-live', harness: 'claude' }], missing
   for (const r of roots) if (!missing.includes(r.id)) fs.dirs.add(r.dir);
   const clock = fakeClock();
   const changes = [];
+  const transcripts = [];
   const w = createDiscoveryWatcher({
     roots,
     live: typeof live === 'function' ? live : () => live,
     onChange: (cls) => changes.push(cls),
+    onTranscript: (sid) => transcripts.push(sid),
     watch: fs.watch,
     readFile: fs.readFile,
     readTail: (f, n) => (fs.files.has(f) ? fs.files.get(f).slice(-n) : null),
@@ -73,7 +75,7 @@ function setup({ live = [{ session_id: 'sid-live', harness: 'claude' }], missing
     setTimer: clock.setTimer,
     clearTimer: clock.clearTimer,
   });
-  return { fs, clock, changes, w };
+  return { fs, clock, changes, transcripts, w };
 }
 
 test('discoveryRoots follows the CLI: HOME, CODEX_HOME, PI_CODING_AGENT_DIR, XDG_STATE_HOME, OVERMIND_*', () => {
@@ -305,6 +307,17 @@ test('transcripts: a live session’s files (incl. subagents/, tool-results/) ar
   fs.fire(p, '-home-tester-x/sid-live/subagents/agent-1.jsonl', 'change');
   clock.flush();
   assert.deepEqual(changes, ['slow', 'slow']);
+});
+
+test('onTranscript names the listed session on every write to its files (the chat change event, #40)', () => {
+  const rows = [{ session_id: 'sid-live', harness: 'claude' }, { session_id: 'th-1', harness: 'codex', status: 'busy' }];
+  const { fs, transcripts, w } = setup({ live: rows });
+  w.start();
+  fs.fire(dir('projects'), '-home-tester-x/sid-other.jsonl', 'change');
+  fs.fire(dir('projects'), '-home-tester-x/sid-live.jsonl', 'change');
+  fs.fire(dir('projects'), '-home-tester-x/sid-live.jsonl', 'change');
+  fs.fire(dir('codex'), '2026/11/04/rollout-2026-11-04T10-00-00-th-1.jsonl', 'change');
+  assert.deepEqual(transcripts, ['sid-live', 'sid-live', 'th-1']);
 });
 
 const codexLine = (type) => JSON.stringify({ timestamp: '2026-11-04T10:00:00Z', type: 'event_msg', payload: { type } });

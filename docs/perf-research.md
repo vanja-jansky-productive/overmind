@@ -345,6 +345,32 @@ background, so that is the case it helps. `idle-cpu.mjs --blur` measures it:
 | focused | 2.48 / 2.08 / 2.22 / 2.34 | 2.28 |
 | unfocused (`--blur`) | 1.57 / 1.35 / 1.48 / 1.58 | **1.52 (−33 %)** |
 
+## Change events instead of polling (#40, 2026-12)
+
+`GET /api/events` (docs/architecture.md, [Change events](architecture.md#change-events)) tells the UI
+when the session list or a chat changed; their pollers otherwise run every 5 minutes. Measured with
+`scripts/perf/idle-cpu.mjs` (frozen demo API, 60 s idle, focused window), two interleaved pairs of
+2 runs each; `--poll` serves no `/api/events`, so the same build polls as before:
+
+| idle, per minute | polled (`--poll`) | pushed | |
+| --- | --- | --- | --- |
+| open session: CPU | 1.46 s / 2.00 s | 0.86 s / 0.97 s | about −45% |
+| open session: requests | 54 | 17 | −69% |
+| list only: CPU | 0.19 s / 0.30 s | 0.13 s / 0.16 s | |
+| list only: requests | 32 | 15 | −53% |
+
+An earlier simulation for this issue (every steady poll stretched to 1 h, same harness) showed no
+CPU gain; why it differs from this measurement is not established. These runs compare the same
+build with and without the stream, interleaved, and the gap held in both pairs.
+
+What still polls at idle: Slack (3/min), briefs, dormant, tasks, PRs, jobs, usage — no server-side
+change source yet — and the terminal view (peek, live screen) when it is open.
+
+Latency, live server: a transcript write reached the UI's refetch in about 150–200 ms (the server
+coalesces 150 ms per topic; the UI fetched 0–3 ms after each event, 16 events). Killing the server
+fell back to the 3 s / 5 s polls within a second; restarting it, the stream came back on its next
+retry (backoff 1 s → 30 s) and caught up with one fetch.
+
 ## Caveats
 
 - WebKit numbers come from headless Playwright WebKit 26, not Overmind.app itself. A's idle cost matched the real app (1.97 vs 2.26 s/min), but the shell's own 0.87 s/min was not re-measured after the fixes. It is likely compositor work driven by the same re-renders.

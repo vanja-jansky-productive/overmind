@@ -43,3 +43,4 @@ import './questions.test.mjs';
 import './queue.test.mjs';
 import './stacks.test.mjs';
 import './state-db.test.mjs';
+import './events.test.mjs';

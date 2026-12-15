@@ -735,6 +735,15 @@ http.createServer(async (req, res) => {
     const rows = SESSIONS().filter((s) => !s.operator).map((s) => (prompts[s.display_title] ? { ...s, title: prompts[s.display_title] } : s))
     res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(rows))
   }
+  if (url.pathname === '/api/events' && process.env.GUIDE_EVENTS !== '0') {
+    // The change stream (web/lib/events.mjs): every host live, nothing ever changes, a ping every 25 s.
+    // GUIDE_EVENTS=0: 404, as an older server (the UI polls).
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
+    const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    send('hello', { self: 'laptop', live: HOSTS, at: now() })
+    const beat = setInterval(() => send('ping', { at: now(), snapshotAt: now(), fetchedAt: Object.fromEntries(HOSTS.map((h) => [h, now()])) }), 25_000)
+    return res.on('close', () => clearInterval(beat))
+  }
   if (url.pathname.startsWith('/api/')) {
     const b = req.method === 'GET' ? {} : await body(req)
     const fr = url.pathname.match(/^\/api\/hosts\/[^/]+\/sessions\/[^/]+\/files\/raw$/)

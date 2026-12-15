@@ -57,6 +57,8 @@ src/
   lib/palette.ts      paletteFilter(): the ⌘K palette's substring matcher / ranking
   lib/scratchpad.ts   the ⌘⇧S scratchpad: autosaved text (localStorage), floating-panel rect clampRect()/defaultRect(),
                       the open-state store scratchpad.show()/hide()/toggle() (components/Scratchpad.tsx renders it)
+  lib/events.ts       the server's change events (#40): one EventSource on /api/events, topics `overmind` and
+                      `chat:<host>/<id>`, covers() (connected, host live), backoff + dead-stream watchdog
   lib/motion.ts       installMotionPause(): `html[data-still]` while the window is hidden or unfocused, which
                       pauses the looping animations (typing dots, pulse, spin; index.css) — idle CPU
   lib/paths.ts        chat file paths: isPathLike(), pathTokens(), splitPaths(), pathCandidates() (per message, cached),
@@ -108,7 +110,8 @@ src/
   lib/viewport.ts     --app-h / --app-top from visualViewport (utilities h-app / min-h-app / fixed-app)
   lib/utils.ts        cn() (shadcn)
   hooks/usePoller.ts  setTimeout-chained poller: no overlap, pauses while hidden, abort on unmount,
-                      refresh() (runs even while hidden)
+                      refresh() (runs even while hidden); `topics`: polls on a pushed change, else every 5 min
+                      while the event stream covers them
   hooks/useFollowScroll.ts  follow-the-tail scrolling for chat / term
   hooks/useOvermind.ts   overmind context + localStorage snapshot (`overmind.snapshot`); the clocks of the last body
                       as stamps: useOvermindAt() ("updated Xs ago"), useHostCheckedAt(name) ("checked Xs ago")
@@ -181,7 +184,8 @@ src/
   A poll that brings nothing new (clocks aside) changes no state; the clocks are stamps (`useOvermindAt()`,
   `useHostCheckedAt()`) read by the leaf that shows them.
   Per-screen loops (messages, peek) use `usePoller(fn, ms)` — `fn` gets an `AbortSignal`; pass it to
-  the `api.*` call. Never `setInterval` + fetch.
+  the `api.*` call. Never `setInterval` + fetch. A poll the server has a change topic for passes
+  `{ topics }` (the overmind list, a chat): pushed while the event stream is up, polled when it is not.
 - **Clocks**: a relative time ("5s ago") is a leaf that reads the clock itself — `<Ago at={…} />`, or
   `useAgoNow(at…)` for a composite line built with `relTime` (both tick every second while the label
   shows seconds, every 30 s once it shows minutes), or `useNow(ms)` for anything else — in the smallest

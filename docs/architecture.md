@@ -92,7 +92,10 @@ Every machine runs the same `server.mjs`. It:
   (see `web.discovery` below);
 - drives its own backends directly for peek/send/keys (it needs untruncated, header-free output);
 - reads chat transcripts from `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`;
-- for the whole-overmind view, fetches each peer's local list over HTTP and merges.
+- for the whole-overmind view, fetches each peer's local list over HTTP and merges;
+- pushes change events to the UI on one stream per browser (`GET /api/events`, see
+  [Change events](#change-events)), so the UI refetches the list or a chat when it changed instead
+  of polling every few seconds.
 
 Requests for another host are proxied once to that peer with `?local=1`, and requests carrying
 `?local=1` are never proxied again, so there are no loops. Either machine's URL shows everything.
@@ -573,6 +576,35 @@ links to — the join between the two lists.
 [cli.md](cli.md#session-recovery) for the shapes and [Session recovery](#session-recovery) for the
 state file behind them.
 
+### Change events
+
+`GET /api/events` is one [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+stream per browser. It carries invalidations, not data: the UI refetches what a `change` names with
+the same request it polls with (chat deltas included), so the stream adds no second data contract.
+
+| topic | when |
+| --- | --- |
+| `overmind` | the merged snapshot rebuilt with something other than its clocks (`snapshotAt`, each host's `fetchedAt`) changed |
+| `chat:<host>/<id>` | that session's transcript was written (the discovery watcher), its prompt queue changed, or its row in the merged list changed (status, a question, a rename) |
+| `discovery` | (`?local=1` streams) this host's discovery saw a fast change: the relaying server rebuilds its merged list sooner |
+
+- **`live`** (in `hello`, and a `live` event when it changes): the hosts whose chat changes reach the
+  stream — this host while its discovery watcher is healthy (`mode: watch`), and each peer whose own
+  stream this server relays and whose `hello` lists itself. The UI keeps polling a chat on any other
+  host.
+- **Peers**: while a browser is connected, the server holds `GET /api/events?local=1` on each peer and
+  republishes that peer's chat topics; a `?local=1` stream never carries relayed topics, so two
+  servers never loop. A peer with no ping for 70 s is reconnected (backoff 2 s → 30 s).
+- **Keeping warm**: a browser's stream counts as asking for `/api/overmind` (its pings refresh the
+  snapshot's idle timer), so the snapshot keeps rebuilding as it does for a polling client.
+- **The UI** (`web/ui/src/lib/events.ts`): one `EventSource`. A poller given topics refetches on their
+  change and otherwise every 5 minutes, while the stream covers them; with the stream down it polls
+  as before (backoff 1 s → 30 s). A stream with no message for 60 s is replaced, and so is one quiet
+  for 35 s when the page comes back (`visibilitychange`, `pageshow`, `online`): iOS drops background
+  streams without closing them. Pings move the "checked / updated Xs ago" clocks.
+- Polled without a change source: the terminal view (peek, live screen), and the slow pollers
+  (briefs, Slack, PRs, tasks, dormant, jobs, usage).
+
 ### Web API
 
 JSON over HTTP, errors as `{ "error": "..." }`. At a high level:
@@ -580,6 +612,7 @@ JSON over HTTP, errors as `{ "error": "..." }`. At a high level:
 | method | path | purpose |
 | --- | --- | --- |
 | GET | `/api/health` | name, version, apiVersion, self, uptime, autoName (`lastRun`), discovery (`mode`: `watch`/`degraded`/`idle`/`ttl`, `lastListAt`, `listRuns`, `ttlMs`; with a watcher also `safetyMs`, `gaps`, `events`, `roots`) |
+| GET | `/api/events[?local=1]` | Server-sent events: what changed, not the data ([Change events](#change-events)). `hello { self, live, at }` on connect, `change { topic }`, `live { live }`, `ping { at, snapshotAt, fetchedAt }` every 25 s. `?local=1` (a peer relaying it): this host's own topics only |
 | GET | `/api/settings` | apiVersion, self, host names, quick replies, `transcribe: { enabled }` (this server has a transcription key), `speak: { enabled, voice }` (it can read replies aloud), `operator: { enabled, hosts }` (the [voice operator](#voice-operator) and where it runs), `focus: { host }` (`web.focus.host`, null when unset) |
 | GET | `/api/overmind[?local=1]` | `{ self, hosts: [{ name, ok, error?, sessions, spawnDirs, hiddenSpawnDirs?, home?, notes?, stacks? }], snapshotAt }` — `spawnDirs` (`[{ label, path }]`): what that host offers in New session, without its hidden entries (Home when it offers none); `hiddenSpawnDirs` (same shape, present only when it has any; older servers omit it): its `hidden: true` entries, allowed for spawns (the embed view checks `dir` against both) but not offered — `home`: that host's home directory (for `~/…` paths, e.g. the [embed view](#embed-view)'s `dir`); older servers omit it — `stacks`: that host's [session stacks](#session-stacks), compact (`{ id, label, host, members: [{ session, host, live }] }`), from which the merged view stamps `stack: { id, label, host }` on the rows of members running on *other* hosts; sessions are `list --json` objects + `host` (a Codex session with no transcript yet gets `session_id: "pid-<pid>"` until it has one) (`title` capped at 300 chars) + `editorUrl` (the "Open in editor" link for its cwd, built by the server that answered — see [Session briefs](#session-briefs)); the merged view is a warm background-refreshed snapshot |
 | GET | `/api/hosts/:host/sessions/:id/peek?lines=N` | plain-text screen |

@@ -1,7 +1,7 @@
 // Idle CPU of the web UI in headless WebKit, against the demo API with a frozen clock.
 //
 //   cd scripts/perf && npm install && npx playwright-core install webkit   # once
-//   node scripts/perf/idle-cpu.mjs [--dist web/ui/dist] [--runs 3] [--idle 60] [--only list|session|mobile] [--port 7798] [--blur] [--json]
+//   node scripts/perf/idle-cpu.mjs [--dist web/ui/dist] [--runs 3] [--idle 60] [--only list|session|mobile] [--port 7798] [--blur] [--poll] [--json]
 //
 // Starts scripts/guide/mock.mjs (GUIDE_FREEZE=1: every poll answers a byte-identical body, so this
 // measures the "nothing changed" idle case) on GUIDE_PORT `--port` (7798), serving `--dist`. Per run: a fresh
@@ -11,6 +11,8 @@
 // else on Playwright's WebKit meanwhile. Prints one line per run and the median per scenario.
 // --blur: the window loses focus once ready (a background window: lib/motion.ts pauses looping
 // animations), and each run reports `still` (html[data-still] was set).
+// --poll: the mock has no /api/events (GUIDE_EVENTS=0, an older server), so the UI polls as it did
+// before the change stream (#40). Without it the UI is pushed: it polls only what has no topic.
 import { execFileSync, spawn } from 'node:child_process'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
@@ -36,6 +38,7 @@ const { values: opts } = parseArgs({
     only: { type: 'string', multiple: true },
     json: { type: 'boolean', default: false },
     blur: { type: 'boolean', default: false },
+    poll: { type: 'boolean', default: false },
     port: { type: 'string', default: '7798' },
   },
 })
@@ -60,7 +63,7 @@ const median = (xs) => {
 
 async function startMock() {
   const mock = spawn(process.execPath, [path.join(ROOT, 'scripts/guide/mock.mjs')], {
-    env: { ...process.env, GUIDE_FREEZE: '1', GUIDE_PORT: String(PORT), OVERMIND_WEB_UI: path.resolve(opts.dist) },
+    env: { ...process.env, GUIDE_FREEZE: '1', GUIDE_EVENTS: opts.poll ? '0' : '1', GUIDE_PORT: String(PORT), OVERMIND_WEB_UI: path.resolve(opts.dist) },
     stdio: ['ignore', 'ignore', 'inherit'],
   })
   for (let i = 0; i < 100; i++) {

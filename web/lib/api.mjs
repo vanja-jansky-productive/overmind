@@ -16,6 +16,7 @@ import {
   streamFromPeer as defaultStreamFromPeer,
 } from './peers.mjs';
 import { createSnapshot } from './snapshot.mjs';
+import { overmindChanges } from './events.mjs';
 import { readFileTail } from './watch.mjs';
 import { DISABLED_GROUPS } from './grouping.mjs';
 import { checkInboxSettings } from './inbox.mjs';
@@ -252,6 +253,8 @@ export function createApi({
   asks = null,
   prNotes = null,
   queue = null,
+  // lib/events.mjs: GET /api/events, and the topics a rebuilt snapshot changed (#40)
+  events = null,
   notes = null,
   spawnDirs = null,
   repos = null,
@@ -321,6 +324,9 @@ export function createApi({
         refreshMs: overmindRefreshMs,
         idleAfterMs: overmindIdleAfterMs,
         logError,
+        onBuilt: (prev, next) => {
+          for (const topic of overmindChanges(prev, next)) events?.publish(topic);
+        },
       })
     : null;
 
@@ -1124,6 +1130,14 @@ export function createApi({
   }
 
   async function handleApi(req, url) {
+    if (url.pathname === '/api/events') {
+      if (!events) throw new HttpError('events are not available on this server', 501);
+      if (req.method !== 'GET') throw new HttpError('method not allowed', 405);
+      // A browser's stream keeps the merged snapshot warm, as its polls did (the ping does it after).
+      if (url.searchParams.get('local') !== '1') snapshot?.get().catch(() => {});
+      return { take: (res) => events.handle(req, res, url) };
+    }
+
     if (url.pathname === '/api/health') {
       return {
         status: 200,
@@ -2505,6 +2519,20 @@ export function createApi({
   handleApi.discoveryChanged = (cls) => {
     const at = overmind.signal?.(cls);
     if (at != null && watched()) snapshot?.poke(at);
+    // A peer relaying our stream rebuilds its merged list sooner (lib/events.mjs).
+    if (cls === 'fast') events?.publish('discovery');
+  };
+  /** A peer's discovery saw a change: rebuild the merged list soon (its own list runs first). */
+  handleApi.peerChanged = () => snapshot?.poke(Date.now() + 500);
+  /**
+   * For each ping of the event stream: keep the merged snapshot warm while a browser streams, and
+   * hand its clocks to the UI ("checked Xs ago" moves without a refetch).
+   */
+  handleApi.streamClocks = ({ warm = false } = {}) => {
+    if (warm) snapshot?.get().catch(() => {});
+    const body = snapshot?.peek();
+    if (!body) return {};
+    return { snapshotAt: body.snapshotAt, fetchedAt: Object.fromEntries((body.hosts ?? []).map((h) => [h.name, h.fetchedAt ?? null])) };
   };
   /** A fresh merged overmind, built once — what the grouper feeds `overmind group`. Doesn't warm the snapshot. */
   handleApi.buildOvermind = () => buildOvermind({ force: true });

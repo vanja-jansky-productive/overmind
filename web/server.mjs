@@ -42,7 +42,8 @@ import { createStacks } from './lib/stacks.mjs';
 import { createAgentAsk, createInbox } from './lib/inbox.mjs';
 import { createPromptQueue } from './lib/queue.mjs';
 import { TOKEN_NAMES, createSlackApi, createSlackBridge, createSlackDownload, createSocketClient } from './lib/slack.mjs';
-import { fetchPeerHost, proxyToPeer, setPeerConnects, setPeerProxies } from './lib/peers.mjs';
+import { fetchPeerHost, proxyToPeer, setPeerConnects, setPeerProxies, streamFromPeer } from './lib/peers.mjs';
+import { chatTopic, createEvents, createPeerRelay } from './lib/events.mjs';
 import { createDormant } from './lib/dormant.mjs';
 import { createMemos } from './lib/memos.mjs';
 import { createApi } from './lib/api.mjs';
@@ -84,11 +85,32 @@ const cli = createOvermindCli({ run, bin: config.overmindBin });
 // every web.discovery.safetySeconds while someone asks); OVERMIND_WEB_WATCH=0 → the 2 s TTL.
 // Signals before the API exists only mark the list dirty; after, they also schedule a rebuild.
 let overmindAccess = null;
+// Change events (#40, lib/events.mjs): GET /api/events tells the UI what to refetch. This host's
+// chat changes flow while its discovery watcher is healthy; a peer's while its stream is relayed.
+const events = createEvents({
+  self: config.self,
+  live: () => [
+    ...(overmind.status?.().mode === 'watch' ? [config.self] : []),
+    ...Object.keys(config.peers).filter((h) => peerRelay.isLive(h)),
+  ],
+  pingData: () => overmindAccess?.streamClocks({ warm: events.count().browsers > 0 }) ?? {},
+  log,
+});
+const peerRelay = createPeerRelay({
+  peers: config.peers,
+  open: (host, baseUrl) => streamFromPeer(baseUrl, { pathname: '/api/events', timeoutMs: 8000 }),
+  publish: (topic, o) => events.publish(topic, o),
+  onDiscovery: () => overmindAccess?.peerChanged(),
+  onLive: () => events.checkLive(),
+  log,
+});
+events.onBrowsers((n) => peerRelay.want(n > 0));
 const discoveryWatcher = config.discovery.watch
   ? createDiscoveryWatcher({
       roots: discoveryRoots({ env: process.env }),
       live: () => overmind.peek()?.sessions ?? null,
       onChange: (cls) => discoveryChanged(cls),
+      onTranscript: (sid) => events.publish(chatTopic(config.self, sid)),
       log,
     })
   : null;
@@ -266,6 +288,7 @@ const queue = createPromptQueue({
     return host.ok ? host.sessions : null;
   },
   send: (session, text) => backend.send(session, text),
+  onChange: (sid) => events.publish(chatTopic(config.self, sid)),
   log,
 });
 // Session recovery: dormant sessions after a reboot (`overmind --local restore … --json`).
@@ -349,6 +372,7 @@ const handleApi = createApi({
   inbox,
   slack,
   queue,
+  events,
   name: NAME,
   version: VERSION,
   logError,
@@ -452,6 +476,8 @@ function shutdown(signal) {
   briefs.stop();
   inbox?.stop();
   queue.stop();
+  peerRelay.stop();
+  events.stop();
   slack?.stop();
   stacks.stop();
   operator.stop();

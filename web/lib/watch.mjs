@@ -177,12 +177,15 @@ export function turnState(harness, text) {
  * @param live       () => the last list's rows (or null before the first): transcripts of other
  *                   sessions are ignored
  * @param onChange   (cls: 'fast'|'slow') => void, at most once per class per `coalesceMs`
+ * @param onTranscript (sessionId) => void, on every write to a listed session's transcript (not
+ *                   coalesced: lib/events.mjs does that per topic)
  * @returns {{ start, stop, rearm, status }}
  */
 export function createDiscoveryWatcher({
   roots,
   live = () => null,
   onChange,
+  onTranscript = () => {},
   watch = fs.watch,
   readFile = (file) => fs.readFileSync(file, 'utf8'),
   readTail = readFileTail,
@@ -248,7 +251,9 @@ export function createDiscoveryWatcher({
     if (root.harness === 'claude') {
       // <enc>/<sid>.jsonl, <enc>/<sid>/subagents/…, <enc>/<sid>/tool-results/…
       const sid = parts[1]?.replace(/\.jsonl$/, '');
-      return Boolean(sid) && rows.some((r) => r?.session_id === sid) ? 'slow' : null;
+      if (!sid || !rows.some((r) => r?.session_id === sid)) return null;
+      onTranscript(sid);
+      return 'slow';
     }
     const base = parts[parts.length - 1];
     if (!base.endsWith('.jsonl')) return null;
@@ -256,6 +261,7 @@ export function createDiscoveryWatcher({
     const row = rows.find((r) => r?.harness === root.harness && typeof r.session_id === 'string' && !r.session_id.startsWith('pid-') && id.endsWith(r.session_id));
     if (row) {
       unknown.delete(id);
+      onTranscript(row.session_id);
       const turn = turnState(root.harness, readTail(path.join(root.dir, rel), TAIL_BYTES));
       return turn && turn !== (row.status === 'idle' ? 'idle' : 'busy') ? 'fast' : 'slow';
     }

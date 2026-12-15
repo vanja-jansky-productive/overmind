@@ -45,6 +45,7 @@ import { useOvermind } from '@/hooks/useOvermind'
 import { useOutbox } from '@/hooks/useOutbox'
 import { usePersistentState } from '@/hooks/usePersistentState'
 import { usePoller } from '@/hooks/usePoller'
+import { chatTopic, getEventStream } from '@/lib/events'
 import { usePrefs } from '@/hooks/usePrefs'
 import { useSettings } from '@/hooks/useSettings'
 import { openStackLink, openStackSheet, type SiblingTarget } from '@/hooks/useStackUi'
@@ -262,7 +263,16 @@ export function SessionScreen({
     [host, id, termLines, peekStamp],
   )
 
-  const refreshChat = usePoller(pollChat, CHAT_POLL_MS, { enabled: mode === 'chat' })
+  // Pushed (#40): the server says when this chat changed; its pings move "updated Xs ago".
+  const chatTopics = useMemo(() => [chatTopic(host, id)], [host, id])
+  const refreshChat = usePoller(pollChat, CHAT_POLL_MS, { enabled: mode === 'chat', topics: chatTopics })
+  useEffect(() => {
+    const stream = getEventStream()
+    if (!stream || mode !== 'chat') return
+    return stream.onPing((p) => {
+      if (stream.covers(chatTopics)) chatStamp.set(p.at)
+    })
+  }, [mode, chatTopics, chatStamp])
   const canLive = String(session?.backend ?? '') === 'tmux' && liveUnsupportedFor !== `${host}/${id}`
   const live = mode === 'term' && termLive && canLive
   const refreshPeek = usePoller(pollPeek, PEEK_POLL_MS, { enabled: mode === 'term' && !live })

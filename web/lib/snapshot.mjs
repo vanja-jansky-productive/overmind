@@ -19,6 +19,8 @@ export function createSnapshot({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   logError = () => {},
+  // (prev body or null, next body) after every successful build: lib/events.mjs turns it into topics.
+  onBuilt = () => {},
 }) {
   if (typeof build !== 'function') throw new TypeError('build must be a function');
   let snapshot = null; // { body, at }
@@ -52,7 +54,13 @@ export function createSnapshot({
     refreshing = Promise.resolve()
       .then(() => build({ force }))
       .then((body) => {
+        const prev = snapshot?.body ?? null;
         snapshot = { body, at: now() };
+        try {
+          onBuilt(prev, body);
+        } catch (err) {
+          logError(err, 'overmind onBuilt');
+        }
         return snapshot;
       })
       .catch((err) => {

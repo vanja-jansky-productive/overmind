@@ -44,6 +44,7 @@ function validText(text) {
  *   store         reads/writes it (lib/state-db.mjs: the state db once imported; default plain files)
  *   listSessions  () → the local sessions (overmind list rows) or null when discovery failed
  *   send          (session, text) → typed into the session (lib/backends.mjs#send)
+ *   onChange      (sid) → after a saved change to that session's queue
  *   log, now, randomId, tickMs   (tests)
  */
 export function createPromptQueue({
@@ -51,6 +52,8 @@ export function createPromptQueue({
   store = fileStore,
   listSessions,
   send,
+  // (sid) => void after a saved change to that session's queue (lib/events.mjs: its chat topic)
+  onChange = () => {},
   log = () => {},
   now = () => Date.now(),
   randomId = () => randomBytes(3).toString('hex'),
@@ -84,8 +87,14 @@ export function createPromptQueue({
   function locked(fn) {
     const run = chain.then(async () => {
       const s = await load();
+      const before = new Map(Object.entries(s).map(([sid, q]) => [sid, JSON.stringify(q)]));
       const r = await fn(s);
-      if (r?.changed) await save();
+      if (r?.changed) {
+        await save();
+        for (const sid of new Set([...before.keys(), ...Object.keys(s)])) {
+          if (before.get(sid) !== (s[sid] ? JSON.stringify(s[sid]) : undefined)) onChange(sid);
+        }
+      }
       return r?.result;
     });
     chain = run.catch(() => {});
